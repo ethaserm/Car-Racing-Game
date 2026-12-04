@@ -533,7 +533,21 @@ export function buildWorld(scene: THREE.Scene, assets: Assets, track: Track, opt
   const gw = gateTpl.box.max.x - gateTpl.box.min.x;
   const gk = gw > 0 ? THREE.MathUtils.clamp((BARRIER_OFFSET * 2 + 1.2) / gw, 0.4, 4) : 1;
   const g0 = track.at(0);
-  instance(root, gateTpl, [mat4(g0.x, 0, g0.z, g0.h, gk)], { cast: true });
+  // The chase camera starts ~7.5 m behind the line, so a banner at normal height fills the top of the screen.
+  // Lift the whole gate above the camera's field of view and carry the posts down with stilts.
+  const GATE_LIFT = 3.4;
+  instance(root, gateTpl, [mat4(g0.x, GATE_LIFT, g0.z, g0.h, gk)], { cast: true });
+  {
+    const stiltMat = own.mat(new THREE.MeshLambertMaterial({ color: 0xF2543D }));
+    const stiltGeo = own.geo(new THREE.BoxGeometry(0.8, GATE_LIFT + 0.4, 0.8));
+    for (const sd of [-1, 1]) {
+      const off = sd * (gw / 2 - 0.7) * gk;
+      const st = new THREE.Mesh(stiltGeo, stiltMat);
+      st.position.set(g0.x + Math.cos(g0.h) * off, (GATE_LIFT + 0.4) / 2 - 0.2, g0.z - Math.sin(g0.h) * off);
+      st.rotation.y = g0.h; st.scale.set(gk, 1, gk); st.castShadow = true;
+      root.add(st);
+    }
+  }
   {
     const cv = document.createElement('canvas'); cv.width = 128; cv.height = 16;
     const g = cv.getContext('2d')!;

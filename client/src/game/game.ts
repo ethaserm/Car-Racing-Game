@@ -11,7 +11,9 @@ import { loadAssets } from './assets';
 import { createPost, getQuality } from './post';
 import type { Quality } from './post';
 import { buildCarMesh } from './carMesh';
-import { Sparks, SpeedLines } from './particles';
+import { Sparks, SpeedLines, SkidMarks } from './particles';
+import { PerfOverlay } from './perf';
+import { audio } from '../audio';
 import { KeyInput } from './input';
 import { loadTrack } from './track';
 import type { Track } from './track';
@@ -135,11 +137,13 @@ export async function startGame(root: HTMLElement, opts: GameOptions = { trackId
 
   let quality: Quality = getQuality();
   const renderer = new THREE.WebGLRenderer({ antialias: quality === 'low', powerPreference: 'high-performance' });
-  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  const pixelRatioFor = (q: Quality) => Math.min(devicePixelRatio, q === 'low' ? 1 : 2);
+  renderer.setPixelRatio(pixelRatioFor(quality));
+  renderer.info.autoReset = false; // the composer renders several passes per frame; reset once per frame instead
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.1;
-  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.enabled = quality === 'high';
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   root.appendChild(renderer.domElement);
 
@@ -147,6 +151,7 @@ export async function startGame(root: HTMLElement, opts: GameOptions = { trackId
   const camera = new THREE.PerspectiveCamera(65, 1, 0.1, 1500);
   scene.add(camera);
   const world = buildWorld(scene, assets, track, { shadowMapSize: quality === 'low' ? 1024 : 2048 });
+  world.sun.castShadow = quality === 'high';
   let post = createPost(renderer, scene, camera, quality);
 
   const carMesh = buildCarMesh();
@@ -161,6 +166,15 @@ export async function startGame(root: HTMLElement, opts: GameOptions = { trackId
   scene.add(sparks.points);
   const lines = new SpeedLines();
   camera.add(lines.mesh);
+  const skids = new SkidMarks();
+  scene.add(skids.mesh);
+  const perf = new PerfOverlay(root, renderer, () => `quality ${quality}  px ${renderer.getPixelRatio()}  ${renderer.domElement.width}x${renderer.domElement.height}`);
+  const reduceMotion = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let shake = 0;
+  const addShake = (a: number) => { if (!reduceMotion) shake = Math.min(1, Math.max(shake, a)); };
+  let wasGrounded = true, prevTier = 0, prevBoostLeft = 0, lastWallAt = 0;
+  let audioQuiet = true;
+  audio.startMusic('race');
 
   const hud = createHud(root);
   if (online) {
@@ -238,6 +252,7 @@ export async function startGame(root: HTMLElement, opts: GameOptions = { trackId
     rec.reset(); rec.sample(0, car);
     input.clear();
     hud.hideResults();
+    skids.reset(true); shake = 0; wasGrounded = true; prevTier = 0; prevBoostLeft = 0;
     snapCamera = true;
   };
 
@@ -245,6 +260,7 @@ export async function startGame(root: HTMLElement, opts: GameOptions = { trackId
 
   // Record a checkpoint crossing and compare it with the ghost's crossing of the same gate.
   function split() {
+    audio.event('checkpoint');
     splits.push(timeMs);
     const g = ghostSplits?.[splits.length - 1];
     deltaMs = g === undefined ? null : timeMs - g;
@@ -252,6 +268,7 @@ export async function startGame(root: HTMLElement, opts: GameOptions = { trackId
 
   function finishRace() {
     finished = true;
+    audio.event('finish');
     if (online) { finishedAt = performance.now(); return; } // server results are shown by the UI
     const run = rec.finish(timeMs);
     const nb = pickBest(ghost, run);
@@ -270,6 +287,7 @@ export async function startGame(root: HTMLElement, opts: GameOptions = { trackId
     lapStartMs = timeMs;
     lapTimes.push(t);
     lapsDone++;
+    if (lapsDone < LAPS) audio.event('lap');
     if (bestMs === null || t < bestMs) {
       bestMs = t;
       if (!online) storage.set(BEST_KEY, String(t));
@@ -293,6 +311,8 @@ export async function startGame(root: HTMLElement, opts: GameOptions = { trackId
       c.x -= pr.nx * side * excess; c.z -= pr.nz * side * excess;
       const into = (c.vx * pr.nx + c.vz * pr.nz) * side; // m/s toward the wall
       if (into > 0) {
+        const hit = Math.min(1, (into * 3.6) / 100);
+        if (hit > 0.05 && performance.now() - lastWallAt > 250) { lastWallAt = performance.now(); audio.event('wallHit', hit); addShake(0.12 + hit * 0.3); }
         c = applyWallHit(c, Math.min(1, (into * 3.6) / 100));
         const into2 = (c.vx * pr.nx + c.vz * pr.nz) * side;
         if (into2 > 0) { c.vx -= pr.nx * side * into2; c.vz -= pr.nz * side * into2; }
@@ -347,6 +367,7 @@ export async function startGame(root: HTMLElement, opts: GameOptions = { trackId
     respawns++;
     placeCar(p.x, 0, p.z, p.h);
     lastS = s0;
+    skids.reset(); audio.event('respawn');
     online.conn.sendRespawn({ x: car.x, y: car.y, z: car.z, heading: car.heading });
     return true;
   }
@@ -429,11 +450,16 @@ export async function startGame(root: HTMLElement, opts: GameOptions = { trackId
   resize();
 
   // Esc (and the HUD pause button, which dispatches an Escape keydown) asks the host to pause.
-  const onKey = (e: KeyboardEvent) => {
-    if (e.code !== 'Escape' && e.key !== 'Escape') return;
-    if (e.repeat) return;
+  const requestPause = () => {
     if (opts.onPauseRequest) opts.onPauseRequest();
     else if (paused) session.resume(); else session.pause(); // no host menu: toggle locally
+  };
+  const onKey = (e: KeyboardEvent) => {
+    if (e.code === 'F3') { e.preventDefault(); if (!e.repeat) perf.toggle(); return; }
+    if (e.code === 'F4') { e.preventDefault(); if (!e.repeat) session.setQuality(quality === 'high' ? 'low' : 'high'); return; }
+    if (e.code !== 'Escape' && e.key !== 'Escape') return;
+    if (e.repeat) return;
+    requestPause();
   };
   addEventListener('keydown', onKey);
 
@@ -458,6 +484,7 @@ export async function startGame(root: HTMLElement, opts: GameOptions = { trackId
     // While paused, the sim, timer, particles and input are frozen; the scene is still rendered.
     const simDt = paused ? 0 : frameDt;
 
+    if (input.pauseQueued) { input.pauseQueued = false; requestPause(); }
     if (input.restartQueued) { input.restartQueued = false; if (!paused) restart(); }
     if (input.respawnQueued) { input.respawnQueued = false; if (online && !paused) respawn(); }
     const keys = input.read();
@@ -468,8 +495,16 @@ export async function startGame(root: HTMLElement, opts: GameOptions = { trackId
       while (acc >= DT) {
         if (online && !finished) timeMs = Math.max(0, online.conn.raceTimeMs());
         prev = { ...car };
+        const vyBefore = car.vy;
         car = stepCar(car, inp, DT);
         inp.jump = false;
+        if (wasGrounded && !car.grounded) audio.jump();
+        else if (!wasGrounded && car.grounded) { const hard = Math.min(1, Math.max(0.2, -vyBefore / 12)); audio.land(hard); addShake(0.2 + hard * 0.5); }
+        wasGrounded = car.grounded;
+        if (car.driftTier > prevTier) audio.tierUp(car.driftTier as 1 | 2 | 3);
+        prevTier = car.driftTier;
+        if (car.boostLeft > 0 && prevBoostLeft <= 0) { audio.boost(); addShake(0.6); }
+        prevBoostLeft = car.boostLeft;
         constrain();
         acc -= DT;
         if (!finished && !online) { timeMs += DT * 1000; rec.sample(timeMs, car); }
@@ -538,6 +573,14 @@ export async function startGame(root: HTMLElement, opts: GameOptions = { trackId
       camera.lookAt(...debugView.look);
       camera.fov = debugView.fov ?? 60;
     }
+    if (!debugView && shake > 0.002) {
+      const m = shake * shake * 0.45;
+      camera.position.x += (Math.random() - 0.5) * m * 2;
+      camera.position.y += (Math.random() - 0.5) * m * 2;
+      camera.position.z += (Math.random() - 0.5) * m;
+      camera.rotateZ((Math.random() - 0.5) * m * 0.06);
+    }
+    if (!paused) shake *= Math.exp(-frameDt * 7);
     camera.updateProjectionMatrix();
 
     carMesh.group.updateMatrixWorld();
@@ -554,8 +597,11 @@ export async function startGame(root: HTMLElement, opts: GameOptions = { trackId
           }
         }
       }
+      // skid marks behind the rear wheels while drifting on the road surface
+      const marking = car.drifting && car.grounded && car.y < 0.15 && Math.abs(lateral) < ROAD_HALF + 1.5;
+      carMesh.rearWheelLocal.forEach((l, i) => { tmp.copy(l).applyMatrix4(carMesh.group.matrixWorld); skids.add(i, tmp, marking); });
       sparks.update(frameDt);
-      lines.update(frameDt, boost);
+      lines.update(frameDt, Math.max(boost, THREE.MathUtils.smoothstep(speedT, 0.65, 1) * 0.45));
     }
     focus.set(fx, fy, fz);
     world.update(now / 1000, focus, camera);
@@ -574,7 +620,16 @@ export async function startGame(root: HTMLElement, opts: GameOptions = { trackId
       distanceToNextM: finished ? null : track.forwardDist(lastS, checkpointS[nextCp % N_CP]), seed: online ? online.conn.code : track.name,
     });
 
+    // audio: engine loops while racing, quiet when paused / finished
+    if (!paused && !finished) {
+      audioQuiet = false;
+      audio.setEngine(car.speedKmh, car.boostLeft > 0, { throttle: Math.abs(inp.throttle), grounded: car.grounded, surface: Math.abs(lateral) > ROAD_HALF ? 'grass' : 'road' });
+      audio.drift(car.driftTier, car.drifting && car.grounded);
+    } else if (!audioQuiet) { audioQuiet = true; audio.silence(); }
+
+    renderer.info.reset();
     post.render();
+    perf.tick(frameDt);
   }
 
   const disposeObject = (o: THREE.Object3D) => {
@@ -593,6 +648,7 @@ export async function startGame(root: HTMLElement, opts: GameOptions = { trackId
       if (disposed || paused) return;
       paused = true;
       input.clear();
+      audio.silence();
     },
     resume() {
       if (disposed || !paused) return;
@@ -609,7 +665,11 @@ export async function startGame(root: HTMLElement, opts: GameOptions = { trackId
       storage.set(QUALITY_KEY, q);
       post.dispose();
       post = createPost(renderer, scene, camera, q);
+      renderer.setPixelRatio(pixelRatioFor(q));
+      renderer.shadowMap.enabled = q === 'high';
+      world.sun.castShadow = q === 'high';
       world.setShadowMapSize(q === 'low' ? 1024 : 2048);
+      scene.traverse((o) => { const m = (o as THREE.Mesh).material; if (m) (Array.isArray(m) ? m : [m]).forEach((x) => { x.needsUpdate = true; }); });
       resize();
     },
     setGhostEnabled(on) { if (!disposed) setGhostEnabled(on); },
@@ -623,14 +683,18 @@ export async function startGame(root: HTMLElement, opts: GameOptions = { trackId
       removeEventListener('resize', resize);
       ro?.disconnect();
       input.dispose();
+      perf.dispose();
+      audio.silence();
+      audio.stopMusic();
       hud.destroy();
       ghostCar.dispose();
       world.dispose();
-      scene.remove(carMesh.group, sparks.points);
+      scene.remove(carMesh.group, sparks.points, skids.mesh);
       camera.remove(lines.mesh);
       disposeObject(carMesh.group);
       disposeObject(sparks.points);
       disposeObject(lines.mesh);
+      disposeObject(skids.mesh);
       post.dispose();
       renderer.renderLists.dispose();
       renderer.dispose();

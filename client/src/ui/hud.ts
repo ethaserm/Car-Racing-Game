@@ -153,7 +153,8 @@ export function createHud(root: HTMLElement): {
 
   // Touch controls
   const mq = typeof matchMedia === 'function' ? matchMedia('(pointer: coarse)') : null;
-  if (mq && mq.matches) {
+  const noFine = typeof matchMedia === 'function' && !matchMedia('(any-pointer: fine)').matches;
+  if ((mq && mq.matches) || (noFine && navigator.maxTouchPoints > 0)) {
     const touch = el('div', 'hud-touch', undefined, hud);
     const mk = (cls: string, label: string, key: string, code: string, parent: HTMLElement) => {
       const b = el('button', `hud-tbtn ${cls}`, label, parent);
@@ -164,6 +165,7 @@ export function createHud(root: HTMLElement): {
         e.preventDefault();
         if (down) return;
         down = true;
+        try { b.setPointerCapture((e as PointerEvent).pointerId); } catch { /* synthetic event */ }
         press(key, code, 'keydown');
       };
       const up = (e: Event) => {

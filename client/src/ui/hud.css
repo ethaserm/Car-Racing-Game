@@ -7,7 +7,7 @@
   font-family: 'Nunito', system-ui, sans-serif; color: var(--ink); overflow: hidden;
   padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
 }
-.hud button { pointer-events: auto; font: inherit; cursor: pointer; touch-action: none; }
+.hud button { -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; pointer-events: auto; font: inherit; cursor: pointer; touch-action: none; }
 .hud button:focus-visible { outline: 3px solid #fff; outline-offset: 3px; box-shadow: 0 0 0 6px var(--ghost); }
 
 .hud-top { position: absolute; top: 12px; left: 12px; right: 12px; display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }

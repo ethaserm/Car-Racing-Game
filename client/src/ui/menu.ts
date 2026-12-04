@@ -20,6 +20,7 @@ import { createToast, fetchLeaderboard, inviteLink, parseRoomHash, serverUrl } f
 import { MOCK_RESULTS, MOCK_SELF, MOCK_VIEW } from './screens/online-mock';
 import { MENU_TRACKS } from './screens/tracks-data';
 import type { Screen } from './screens/dom';
+import { audio } from '../audio';
 
 /** Session contract implemented by game/game.ts startGame(). */
 type GameSession = {
@@ -143,6 +144,7 @@ export function createMenu(root: HTMLElement): void {
     layer.classList.toggle('menu-bg-on', BG_SCREENS.has(next) || (next === 'settings' && settingsReturn === 'title')
       || ((next === 'onlineResults' || next === 'leaderboard') && !session));
     layer.classList.toggle('menu-scrim', overGame);
+    if (!overGame && BG_SCREENS.has(next)) audio.startMusic('menu');
     for (const [id, s] of Object.entries(screens) as Array<[ScreenId, Screen]>) {
       const on = id === next;
       s.el.classList.toggle('is-active', on);

@@ -81,3 +81,54 @@ export class SpeedLines {
     p.needsUpdate = true;
   }
 }
+
+/** Tyre marks: a ring buffer of dark ground quads laid down behind each rear wheel while drifting. */
+export class SkidMarks {
+  readonly mesh: THREE.Mesh;
+  private pos: Float32Array;
+  private head = 0;
+  private last: (THREE.Vector3 | null)[] = [null, null];
+  constructor(private cap = 900, private halfWidth = 0.15) {
+    this.pos = new Float32Array(cap * 4 * 3).fill(0);
+    const idx = new Uint32Array(cap * 6);
+    for (let i = 0; i < cap; i++) idx.set([i * 4, i * 4 + 1, i * 4 + 2, i * 4 + 2, i * 4 + 1, i * 4 + 3], i * 6);
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(this.pos, 3).setUsage(THREE.DynamicDrawUsage));
+    g.setIndex(new THREE.BufferAttribute(idx, 1));
+    const mat = new THREE.MeshBasicMaterial({
+      color: 0x1b1a20, transparent: true, opacity: 0.5, depthWrite: false, side: THREE.DoubleSide,
+      polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4, fog: true,
+    });
+    this.mesh = new THREE.Mesh(g, mat);
+    this.mesh.frustumCulled = false;
+    this.mesh.renderOrder = 2;
+  }
+
+  /** Lay a segment for wheel `w` (0/1) ending at world position `p`; `active` false breaks the trail. */
+  add(w: number, p: THREE.Vector3, active: boolean) {
+    const prev = this.last[w];
+    if (!active) { this.last[w] = null; return; }
+    if (!prev) { this.last[w] = p.clone(); return; }
+    const dx = p.x - prev.x, dz = p.z - prev.z;
+    const len = Math.hypot(dx, dz);
+    if (len < 0.25) return; // wait for enough travel
+    if (len > 6) { prev.copy(p); return; } // teleport
+    const nx = (-dz / len) * this.halfWidth, nz = (dx / len) * this.halfWidth;
+    const y = 0.07;
+    const o = this.head * 12;
+    this.head = (this.head + 1) % this.cap;
+    const a = this.pos;
+    a[o] = prev.x + nx; a[o + 1] = y; a[o + 2] = prev.z + nz;
+    a[o + 3] = prev.x - nx; a[o + 4] = y; a[o + 5] = prev.z - nz;
+    a[o + 6] = p.x + nx; a[o + 7] = y; a[o + 8] = p.z + nz;
+    a[o + 9] = p.x - nx; a[o + 10] = y; a[o + 11] = p.z - nz;
+    (this.mesh.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+    prev.copy(p);
+  }
+
+  /** Break trails (e.g. after a respawn) and optionally wipe everything. */
+  reset(clear = false) {
+    this.last[0] = this.last[1] = null;
+    if (clear) { this.pos.fill(0); this.head = 0; (this.mesh.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true; }
+  }
+}
