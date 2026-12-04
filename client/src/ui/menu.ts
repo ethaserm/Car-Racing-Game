@@ -334,8 +334,8 @@ export function createMenu(root: HTMLElement): void {
         else if (m.reason === 'force-start-too-early') toast.show('Give everyone a little longer to get ready');
         else if (m.reason === 'not-enough-players') toast.show('You need a rival to race');
       }),
-      rc.onLeave((code) => { if (!leaving) dropped(`Disconnected from the room${code >= 4000 ? ` (${code})` : ''}`); }),
-      rc.onError((code, message) => { if (!leaving) dropped(`Connection problem: ${message || code}`); }),
+      rc.onLeave(() => { if (!leaving) dropped('Lost connection to the room'); }),
+      rc.onError((code, message) => { console.warn('[ui] room error', code, message); if (!leaving) dropped('Lost connection to the room'); }),
     ];
     show('lobby');
   }
@@ -374,13 +374,11 @@ export function createMenu(root: HTMLElement): void {
     const self = v.players[c.sessionId];
     const racing = v.phase === 'countdown' || v.phase === 'racing';
     if (racing && self && !self.spectator && !session && !onlineLoading) void startOnlineRace(v.trackId);
-    if (v.phase === 'lobby' && prevPhase && prevPhase !== 'lobby') {
-      lastResults = null;
-      disposeSession();
-      show('lobby');
-    }
+    const backToLobby = v.phase === 'lobby' && !!prevPhase && prevPhase !== 'lobby';
+    if (backToLobby) { lastResults = null; disposeSession(); }
     if (v.phase === 'results') results.setHost(v.hostId === c.sessionId);
     if (screen === 'lobby' || !session) lobby.render(v, c.sessionId, c.serverNow());
+    if (backToLobby) show('lobby');
     if (v.trackId !== boardTrack) refreshBoard();
   }
 

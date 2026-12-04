@@ -7,6 +7,7 @@ import { defaultCatalog } from './sharedTracks';
 const here = dirname(fileURLToPath(import.meta.url));
 const port = Number(process.env.PORT ?? DEFAULT_PORT);
 const dbPath = process.env.LEADERBOARD_DB ?? resolve(here, '../data/leaderboard.sqlite');
+const staticDir = process.env.STATIC_DIR || undefined;
 const extraOrigins = (process.env.CORS_ORIGINS ?? '').split(',').map((s) => s.trim()).filter(Boolean);
 
 const server = await startServer({
@@ -14,7 +15,8 @@ const server = await startServer({
   dbPath,
   catalog: defaultCatalog(),
   corsOrigins: [...DEFAULT_CORS_ORIGINS, ...extraOrigins],
+  staticDir,
   handleSignals: true,
   room: { log: true },
 });
-console.log(`[server] listening on ${server.url} (ws + http), leaderboard ${server.leaderboard.persistent ? dbPath : 'memory-only'}`);
+console.log(`[server] listening on ${server.url} (ws + http), leaderboard ${server.leaderboard.persistent ? dbPath : 'memory-only'}${staticDir ? `, static ${staticDir}` : ''}`);

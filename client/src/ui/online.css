@@ -2,7 +2,7 @@
 
 .mchip-new { position: absolute; top: -11px; right: -10px; background: var(--blue); color: #fff; box-shadow: 0 3px 0 #2A82D1; transform: rotate(4deg); }
 .mchip-you { background: var(--ghost); color: #fff; box-shadow: 0 2px 0 var(--ghost-shadow); font-size: 11px; padding: 3px 8px; }
-.mchip-glass { background: rgba(255, 255, 255, .28); color: #fff; text-shadow: 0 1px 0 rgba(20, 40, 110, .35); box-shadow: inset 0 0 0 2px rgba(255, 255, 255, .35); }
+.mchip-glass { background: rgba(30, 40, 100, .38); color: #fff; backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); }
 
 .mbtn-go { background: var(--forest); color: #fff; box-shadow: 0 5px 0 var(--forest-shadow); }
 .mbtn-go:hover:not(:disabled) { box-shadow: 0 7px 0 var(--forest-shadow); }
@@ -146,7 +146,8 @@
   .mlobby-actions { align-items: stretch; flex: 1 1 100%; }
   .mlobby-btns { justify-content: stretch; }
   .mlobby-btns .mbtn { flex: 1; }
-  .mlobby-hint { text-align: left; }
+  .mlobby-hint { text-align: left; align-self: flex-start; }
+  .mlobby-btns .mbtn { font-size: 18px; padding: 0 14px; white-space: nowrap; }
   .mlobby-hostrow { flex-direction: column; }
   .mlobby-picker { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(170px, 1fr); overflow-x: auto; padding: 4px 4px 10px; }
   .mstep { align-self: flex-start; }

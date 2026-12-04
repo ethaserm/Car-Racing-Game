@@ -11,7 +11,10 @@ const set = (k: string, v: string): void => { try { localStorage.setItem(k, v); 
 export function serverUrl(): string {
   const env = import.meta.env.VITE_SERVER_URL as string | undefined;
   if (env) return env.replace(/\/+$/, '');
-  return `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.hostname}:${DEFAULT_PORT}`;
+  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+  // Production build served by the game server itself (Docker/Fly): same origin, no port juggling.
+  if (import.meta.env.PROD) return `${proto}://${location.host}`;
+  return `${proto}://${location.hostname}:${DEFAULT_PORT}`;
 }
 
 /** ws://host:port -> http://host:port (wss -> https). */
