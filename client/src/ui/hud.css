@@ -82,3 +82,14 @@
 .hud-results-row { display: flex; justify-content: space-between; gap: 24px; padding: 3px 0; }
 .hud-results-row.best { color: var(--forest); }
 .hud-again { background: var(--jump); color: #fff; box-shadow: 0 5px 0 #A8321F; }
+
+/* Ghost pill (top-left, after seed) and live split delta under the timer */
+.hud-ghost { min-height: 40px; align-self: center; padding: 0 14px; border: 0; border-radius: 10px; background: var(--ghost); color: #fff;
+  box-shadow: 0 4px 0 var(--ghost-shadow); font-family: 'Fredoka', sans-serif; font-weight: 600; font-size: 18px; white-space: nowrap; }
+.hud-ghost:active { transform: translateY(3px); box-shadow: 0 1px 0 var(--ghost-shadow); }
+.hud-ghost.off { background: #A99BD6; box-shadow: 0 4px 0 #7C6EAE; }
+.hud-delta { font-family: 'Fredoka', sans-serif; font-weight: 700; font-size: 20px; line-height: 1; padding: 4px 12px; border-radius: 999px;
+  background: rgba(255, 246, 227, .92); font-variant-numeric: tabular-nums; box-shadow: 0 3px 0 var(--cream-shadow); }
+.hud-delta[hidden] { display: none; }
+.hud-delta.behind { color: #D93A26; }
+.hud-delta.ahead { color: #23895C; }

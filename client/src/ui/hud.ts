@@ -14,7 +14,14 @@ export type HudState = {
   bestMs: number | null;
   distanceToNextM: number | null;
   seed: string;
+  /** Live split delta vs the ghost at the last checkpoint (ms, + = slower). null hides it. */
+  ghostDeltaMs?: number | null;
 };
+
+export function formatDelta(ms: number): string {
+  const r = Math.round(ms);
+  return `${r < 0 ? '-' : '+'}${(Math.abs(r) / 1000).toFixed(3)}`;
+}
 
 const TIER_LABELS = [
   'Hold Shift in a turn',
@@ -54,6 +61,8 @@ export function createHud(root: HTMLElement): {
   update(s: HudState): void;
   showResults(r: ResultsData, onAgain: () => void): void;
   hideResults(): void;
+  setGhost(g: { available: boolean; on: boolean }): void;
+  onGhostToggle(cb: () => void): void;
   destroy(): void;
 } {
   const cleanups: Array<() => void> = [];
@@ -95,11 +104,29 @@ export function createHud(root: HTMLElement): {
   seedBtn.addEventListener('click', copySeed);
   cleanups.push(() => seedBtn.removeEventListener('click', copySeed));
 
+  const ghostBtn = el('button', 'hud-ghost', 'No ghost', left);
+  ghostBtn.type = 'button';
+  ghostBtn.title = 'Toggle ghost';
+  ghostBtn.setAttribute('aria-pressed', 'true');
+  let ghostCb: (() => void) | null = null;
+  const toggleGhost = () => ghostCb?.();
+  // keep keyboard focus off the pill so Space (jump) never re-clicks it
+  const noFocus = (e: Event) => e.preventDefault();
+  ghostBtn.addEventListener('click', toggleGhost);
+  ghostBtn.addEventListener('mousedown', noFocus);
+  cleanups.push(() => {
+    ghostBtn.removeEventListener('click', toggleGhost);
+    ghostBtn.removeEventListener('mousedown', noFocus);
+  });
+
   const timer = el('div', 'hud-timer', '0:00.000', center);
   timer.setAttribute('role', 'timer');
   const sub = el('div', 'hud-sub', undefined, center);
   const lapEl = el('span', 'hud-lap', '', sub);
   const bestEl = el('span', 'hud-best', '', sub);
+  const deltaEl = el('div', 'hud-delta', '', center);
+  deltaEl.hidden = true;
+  deltaEl.setAttribute('aria-label', 'Delta vs ghost');
   const distEl = el('div', 'hud-chip', '', center);
 
   const posPill = el('div', 'hud-pill', '', right);
@@ -198,6 +225,16 @@ export function createHud(root: HTMLElement): {
       set('time', timer, formatTime(s.timeMs));
       set('lap', lapEl, `Lap ${s.lap}/${s.laps}`);
       set('best', bestEl, s.bestMs === null ? 'Best --' : `Best ${formatTime(s.bestMs)}`);
+      const d = s.ghostDeltaMs ?? null;
+      if (d === null) {
+        deltaEl.hidden = true;
+      } else {
+        deltaEl.hidden = false;
+        set('delta', deltaEl, formatDelta(d));
+        const ahead = Math.round(d) < 0;
+        deltaEl.classList.toggle('ahead', ahead);
+        deltaEl.classList.toggle('behind', !ahead);
+      }
       if (s.distanceToNextM === null) {
         distEl.hidden = true;
       } else {
@@ -229,6 +266,14 @@ export function createHud(root: HTMLElement): {
     },
     hideResults(): void {
       results.hidden = true;
+    },
+    setGhost(g: { available: boolean; on: boolean }): void {
+      ghostBtn.textContent = !g.available ? 'No ghost' : g.on ? 'Ghost: best run' : 'Ghost: off';
+      ghostBtn.classList.toggle('off', !g.available || !g.on);
+      ghostBtn.setAttribute('aria-pressed', String(g.available && g.on));
+    },
+    onGhostToggle(cb: () => void): void {
+      ghostCb = cb;
     },
     destroy(): void {
       cleanups.forEach((f) => f());

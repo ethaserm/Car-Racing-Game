@@ -1,6 +1,7 @@
 import * as THREE from 'three';
-import { createCar, stepCar, applyWallHit, DT, MAX_SPEED_KMH } from '@racer/shared';
-import type { CarState } from '@racer/shared';
+import { createCar, stepCar, applyWallHit, DT, MAX_SPEED_KMH, createRecorder, sampleGhost, serializeGhost, parseGhost, pickBest } from '@racer/shared';
+import type { CarState, GhostRun } from '@racer/shared';
+import { GhostCar } from './ghostCar';
 import { createHud } from '../ui/hud';
 import { buildWorld } from './world';
 import { buildCarMesh } from './carMesh';
@@ -10,12 +11,31 @@ import { ROAD_LENGTH, ROAD_WIDTH, WALL_HALF, LAPS, N_CHECKPOINTS, checkpointS, f
 
 const SEED = 'local';
 const BEST_KEY = `racer.best.${SEED}`;
+const TRACK_ID = SEED;
+const GHOST_KEY = `racer.ghost.${SEED}`;
+const GHOST_SPLITS_KEY = `racer.ghostSplits.${SEED}`;
+const GHOST_ON_KEY = 'racer.ghost.on';
 const GRASS_CAP_KMH = MAX_SPEED_KMH * 0.6;
 const loadBest = (): number | null => {
   try { const v = parseFloat(localStorage.getItem(BEST_KEY) ?? ''); return Number.isFinite(v) ? v : null; } catch { return null; }
 };
 
-declare global { interface Window { __game?: { readonly car: CarState; restart(): void; readonly scene: THREE.Scene; readonly race: { lap: number; laps: number; nextCp: number; finished: boolean; lapTimes: number[]; bestMs: number | null; timeMs: number; s: number; lateral: number } } } }
+const loadGhost = (): { run: GhostRun | null; splits: number[] | null } => {
+  try {
+    const raw = localStorage.getItem(GHOST_KEY);
+    const run = raw ? parseGhost(raw) : null;
+    if (!run || run.trackId !== TRACK_ID) return { run: null, splits: null };
+    let splits: number[] | null = null;
+    const sp: unknown = JSON.parse(localStorage.getItem(GHOST_SPLITS_KEY) ?? 'null');
+    // splits must be one finite time per checkpoint crossing and end at the run's finish time
+    if (Array.isArray(sp) && sp.length === LAPS * N_CHECKPOINTS && sp.every((v) => typeof v === 'number' && Number.isFinite(v))
+      && Math.abs((sp[sp.length - 1] as number) - run.totalMs) < 1) splits = sp as number[];
+    return { run, splits };
+  } catch { return { run: null, splits: null }; }
+};
+const loadGhostOn = (): boolean => { try { return localStorage.getItem(GHOST_ON_KEY) !== '0'; } catch { return true; } };
+
+declare global { interface Window { __game?: { readonly car: CarState; restart(): void; readonly scene: THREE.Scene; readonly race: { lap: number; laps: number; nextCp: number; finished: boolean; lapTimes: number[]; bestMs: number | null; timeMs: number; s: number; lateral: number; ghost: { available: boolean; on: boolean; totalMs: number | null; deltaMs: number | null; visible: boolean } } } } }
 
 export function startGame(root: HTMLElement): void {
   const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -36,6 +56,22 @@ export function startGame(root: HTMLElement): void {
 
   const hud = createHud(root);
   const input = new KeyInput();
+  const ghostCar = new GhostCar(scene);
+  const rec = createRecorder(TRACK_ID);
+  const loaded = loadGhost();
+  let ghost: GhostRun | null = loaded.run;
+  let ghostSplits: number[] | null = loaded.splits;
+  let ghostOn = loadGhostOn();
+  let ghostVisible = false;
+  let splits: number[] = []; // race-elapsed ms at each checkpoint crossing this race
+  let deltaMs: number | null = null;
+  const syncGhostPill = () => hud.setGhost({ available: ghost !== null, on: ghostOn });
+  hud.onGhostToggle(() => {
+    ghostOn = !ghostOn;
+    try { localStorage.setItem(GHOST_ON_KEY, ghostOn ? '1' : '0'); } catch { /* ignore */ }
+    syncGhostPill();
+  });
+  syncGhostPill();
 
   let car = createCar();
   let prev = { ...car };
@@ -53,12 +89,38 @@ export function startGame(root: HTMLElement): void {
   const restart = () => {
     car = createCar(); prev = { ...car }; timeMs = 0; finished = false; lastS = 0; lateral = 0;
     lapsDone = 0; nextCp = 1; lapStartMs = 0; lapTimes = []; acc = 0;
+    splits = []; deltaMs = null;
+    rec.reset(); rec.sample(0, car);
     hud.hideResults();
   };
   window.__game = {
     get car() { return car; }, restart, scene,
-    get race() { return { lap: Math.min(lapsDone + 1, LAPS), laps: LAPS, nextCp, finished, lapTimes, bestMs, timeMs, s: lastS, lateral }; },
+    get race() { return { lap: Math.min(lapsDone + 1, LAPS), laps: LAPS, nextCp, finished, lapTimes, bestMs, timeMs, s: lastS, lateral,
+      ghost: { available: ghost !== null, on: ghostOn, totalMs: ghost?.totalMs ?? null, deltaMs, visible: ghostVisible } }; },
   };
+
+  rec.sample(0, car);
+
+  // Record a checkpoint crossing and compare it with the ghost's crossing of the same gate.
+  function split() {
+    splits.push(timeMs);
+    const g = ghostSplits?.[splits.length - 1];
+    deltaMs = g === undefined ? null : timeMs - g;
+  }
+
+  function finishRace() {
+    finished = true;
+    const run = rec.finish(timeMs);
+    const nb = pickBest(ghost, run);
+    if (nb === run) {
+      ghost = run; ghostSplits = [...splits];
+      try {
+        localStorage.setItem(GHOST_KEY, serializeGhost(run));
+        localStorage.setItem(GHOST_SPLITS_KEY, JSON.stringify(ghostSplits));
+      } catch { /* quota / private mode: keep in memory only */ }
+      syncGhostPill();
+    }
+  }
 
   const wrapHalf = (d: number) => ((d + ROAD_LENGTH * 1.5) % ROAD_LENGTH) - ROAD_LENGTH / 2;
 
@@ -73,7 +135,7 @@ export function startGame(root: HTMLElement): void {
     }
     nextCp = 1;
     if (lapsDone >= LAPS) {
-      finished = true;
+      finishRace();
       hud.showResults({ totalMs: timeMs, lapTimes: [...lapTimes], bestMs: Math.min(...lapTimes) }, restart);
     }
   }
@@ -108,6 +170,7 @@ export function startGame(root: HTMLElement): void {
     const target = checkpointS[nextCp % N_CHECKPOINTS];
     const dp = wrapHalf(prevS - target), dc = wrapHalf(lastS - target);
     if (dp < 0 && dc >= 0 && dc - dp < ROAD_LENGTH / 4) {
+      split();
       if (nextCp === 0) completeLap();
       else nextCp = (nextCp + 1) % N_CHECKPOINTS;
     }
@@ -144,9 +207,11 @@ export function startGame(root: HTMLElement): void {
       inp.jump = false;
       constrain();
       acc -= DT;
-      if (!finished) timeMs += DT * 1000;
+      if (!finished) { timeMs += DT * 1000; rec.sample(timeMs, car); }
     }
     const a = acc / DT;
+    // Race-elapsed time matching the interpolated render state; drives both HUD timer and ghost.
+    const elapsedMs = finished ? timeMs : Math.max(0, timeMs - (1 - a) * DT * 1000);
 
     // interpolated render state
     const x = prev.x + (car.x - prev.x) * a;
@@ -194,10 +259,15 @@ export function startGame(root: HTMLElement): void {
     lines.update(frameDt, boost);
     (scene.userData.update as (t: number) => void)(now / 1000);
 
+    // ghost replay (hidden before the clock starts, after finishing, or when toggled off)
+    const gf = ghost && ghostOn && !finished && timeMs > 0 ? sampleGhost(ghost, elapsedMs) : null;
+    ghostVisible = gf !== null;
+    ghostCar.update(gf);
+
     // progress / HUD
     hud.update({
       speedKmh: car.speedKmh, driftTier: car.driftTier, driftTime: car.driftTime, boostLeft: car.boostLeft,
-      timeMs, lap: Math.min(lapsDone + 1, LAPS), laps: LAPS, position: 1, players: 1, bestMs,
+      timeMs: elapsedMs, ghostDeltaMs: ghost && ghostOn ? deltaMs : null, lap: Math.min(lapsDone + 1, LAPS), laps: LAPS, position: 1, players: 1, bestMs,
       distanceToNextM: finished ? null : forwardDist(lastS, checkpointS[nextCp % N_CHECKPOINTS]), seed: SEED,
     });
 
