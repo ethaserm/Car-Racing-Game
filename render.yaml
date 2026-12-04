@@ -1,21 +1,24 @@
-# Optional: Render.com blueprint (alternative to Fly). Persistent disks need a paid instance type.
+# Render.com blueprint: FREE web service running the game server (websockets, leaderboard API, and
+# the built client too). Render's free disk is wiped on restart, so finish times are mirrored to a
+# free Turso database (TURSO_URL / TURSO_TOKEN). Keep the service awake with a free uptime ping
+# to /health every 5 minutes. See docs/free-hosting.md.
 services:
   - type: web
     name: drift-racer
     runtime: docker
     dockerfilePath: ./Dockerfile
-    plan: starter
+    plan: free
     region: frankfurt
     numInstances: 1
     healthCheckPath: /health
     envVars:
       - key: NODE_ENV
         value: production
-      - key: LEADERBOARD_DB
-        value: /data/leaderboard.sqlite
       - key: STATIC_DIR
         value: /app/client/dist
-    disk:
-      name: leaderboard
-      mountPath: /data
-      sizeGB: 1
+      - key: CORS_ORIGINS
+        value: https://ethaserm.github.io
+      - key: TURSO_URL
+        sync: false   # paste in the Render dashboard, never commit
+      - key: TURSO_TOKEN
+        sync: false

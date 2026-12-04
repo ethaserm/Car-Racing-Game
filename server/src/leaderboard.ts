@@ -2,6 +2,7 @@ import { createRequire } from 'node:module';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { LeaderboardRow } from '@racer/shared';
+import type { RemoteStore } from './remoteStore';
 
 export const LEADERBOARD_LIMIT = 20;
 /** Largest `?limit` the HTTP API accepts. */
@@ -86,8 +87,21 @@ export class Leaderboard {
   private cache = new Map<string, LeaderboardRow[]>();
   private db: Db | null;
 
-  constructor(dbPath: string | null) {
+  constructor(dbPath: string | null, private remote: RemoteStore | null = null) {
     this.db = dbPath ? openSqlite(dbPath) : null;
+  }
+
+  /** Pull every saved time from the remote store (call once at startup). Returns how many rows were loaded. */
+  async restore(): Promise<number> {
+    if (!this.remote) return 0;
+    const rows = await this.remote.load();
+    for (const r of rows) {
+      if (this.db) this.db.insert(r);
+      else this.load(r.trackId).push(r);
+    }
+    if (this.db) this.cache.clear();
+    else for (const list of this.cache.values()) list.sort(byTime);
+    return rows.length;
   }
 
   get persistent(): boolean { return this.db !== null; }
@@ -95,6 +109,7 @@ export class Leaderboard {
   add(row: LeaderboardRow): void {
     const list = this.load(row.trackId); // load before inserting so the row is not cached twice
     this.db?.insert(row);
+    this.remote?.save(row).catch((err) => console.warn('[leaderboard] remote save failed:', (err as Error).message));
     list.push(row);
     list.sort(byTime);
     const cap = this.db ? CACHE_PER_TRACK : MEMORY_PER_TRACK;

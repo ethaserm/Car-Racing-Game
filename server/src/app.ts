@@ -6,6 +6,7 @@ import { Server, matchMaker } from '@colyseus/core';
 import { WebSocketTransport } from '@colyseus/ws-transport';
 import { ROOM_NAME } from '@racer/shared';
 import { DEFAULT_ROOM_CONFIG, makeRaceRoom, type RaceRoomConfig } from './RaceRoom';
+import type { RemoteStore } from './remoteStore';
 import { Leaderboard, LEADERBOARD_LIMIT, LEADERBOARD_MAX_LIMIT } from './leaderboard';
 import { sanitizeName } from './util';
 import { genericCatalog, type TrackCatalog } from './tracks';
@@ -16,6 +17,8 @@ export interface StartOptions {
   host?: string;
   /** SQLite file path, ':memory:' or null (memory-only board). */
   dbPath?: string | null;
+  /** Mirror finish times here (e.g. Turso) so they survive restarts of hosts with throw-away disks. */
+  remoteStore?: RemoteStore | null;
   catalog?: TrackCatalog;
   /** Allowed browser origins for CORS. Default: Vite dev server on localhost/127.0.0.1:5173 plus `CORS_ORIGINS` env. */
   corsOrigins?: string[];
@@ -68,7 +71,11 @@ export const DEFAULT_CORS_ORIGINS = ['http://localhost:5173', 'http://127.0.0.1:
 
 export async function startServer(opts: StartOptions = {}): Promise<RunningServer> {
   const catalog = opts.catalog ?? genericCatalog();
-  const leaderboard = new Leaderboard(opts.dbPath === undefined ? ':memory:' : opts.dbPath);
+  const leaderboard = new Leaderboard(opts.dbPath === undefined ? ':memory:' : opts.dbPath, opts.remoteStore ?? null);
+  if (opts.remoteStore) {
+    try { console.log(`[leaderboard] restored ${await leaderboard.restore()} times from remote store`); }
+    catch (err) { console.warn('[leaderboard] remote restore failed:', (err as Error).message); }
+  }
   const origins = new Set(opts.corsOrigins ?? DEFAULT_CORS_ORIGINS);
   const staticRoot = opts.staticDir ? resolve(opts.staticDir) : null;
 
