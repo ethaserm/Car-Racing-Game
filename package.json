@@ -10,6 +10,14 @@
     "dev": "npm run dev -w client",
     "test": "npm run test -w shared",
     "typecheck": "npm run typecheck -w shared && npm run typecheck -w client",
-    "server": "npm run start -w server"
+    "server": "npm run start -w server",
+    "dev:all": "concurrently --kill-others-on-fail --names server,client --prefix-colors cyan,magenta \"npm run dev -w server\" \"npm run dev -w client\"",
+    "build": "npm run build -w client",
+    "start": "npm run start -w server",
+    "test:all": "npm run test -w shared && npm run test -w server",
+    "build:artifact": "node tools/build-artifact.mjs"
+  },
+  "devDependencies": {
+    "concurrently": "10.1.0"
   }
 }

@@ -1,0 +1,48 @@
+# Fly.io config for the race server (+ static client once app.ts serves it; see docs/deploy.md).
+# Change the app name before `fly launch --no-deploy` / `fly deploy`.
+app = 'drift-racer-CHANGE-ME'
+primary_region = 'lhr'
+
+[build]
+  dockerfile = 'Dockerfile'
+
+[env]
+  NODE_ENV = 'production'
+  PORT = '2567'
+  LEADERBOARD_DB = '/data/leaderboard.sqlite'
+  STATIC_DIR = '/app/client/dist'
+  # Extra browser origins allowed to call /matchmake when the client is hosted elsewhere
+  # (comma-separated), e.g. 'https://you.github.io'. Not needed when the server serves the client.
+  # CORS_ORIGINS = ''
+
+# SQLite leaderboard. Create once with: fly volumes create leaderboard --size 1 --region lhr
+[mounts]
+  source = 'leaderboard'
+  destination = '/data'
+
+[http_service]
+  internal_port = 2567
+  force_https = true
+  # Race rooms live in memory: never let Fly stop or scale the machine to zero mid-race.
+  auto_stop_machines = 'off'
+  auto_start_machines = true
+  min_machines_running = 1
+  processes = ['app']
+
+  # Websockets work over http_service out of the box; count connections, not requests.
+  [http_service.concurrency]
+    type = 'connections'
+    soft_limit = 200
+    hard_limit = 250
+
+  [[http_service.checks]]
+    grace_period = '20s'
+    interval = '30s'
+    method = 'GET'
+    path = '/health'
+    timeout = '5s'
+
+[[vm]]
+  size = 'shared-cpu-1x'
+  memory = '512mb'
+  cpus = 1

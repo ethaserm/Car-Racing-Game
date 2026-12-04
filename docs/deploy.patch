@@ -1,0 +1,118 @@
+diff --git a/client/src/ui/screens/online-util.ts b/client/src/ui/screens/online-util.ts
+index 2fd3dad..ff37314 100644
+--- a/client/src/ui/screens/online-util.ts
++++ b/client/src/ui/screens/online-util.ts
+@@ -11,7 +11,10 @@ const set = (k: string, v: string): void => { try { localStorage.setItem(k, v);
+ export function serverUrl(): string {
+   const env = import.meta.env.VITE_SERVER_URL as string | undefined;
+   if (env) return env.replace(/\/+$/, '');
+-  return `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.hostname}:${DEFAULT_PORT}`;
++  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
++  // Production build served by the game server itself (Docker/Fly): same origin, no port juggling.
++  if (import.meta.env.PROD) return `${proto}://${location.host}`;
++  return `${proto}://${location.hostname}:${DEFAULT_PORT}`;
+ }
+ 
+ /** ws://host:port -> http://host:port (wss -> https). */
+diff --git a/server/src/app.ts b/server/src/app.ts
+index 9bb9a89..6399116 100644
+--- a/server/src/app.ts
++++ b/server/src/app.ts
+@@ -1,5 +1,7 @@
+ import http from 'node:http';
++import { createReadStream, statSync } from 'node:fs';
+ import type { AddressInfo } from 'node:net';
++import { extname, resolve, sep } from 'node:path';
+ import { Server, matchMaker } from '@colyseus/core';
+ import { WebSocketTransport } from '@colyseus/ws-transport';
+ import { ROOM_NAME } from '@racer/shared';
+@@ -17,6 +19,8 @@ export interface StartOptions {
+   /** Allowed browser origins for CORS. Default: Vite dev server on localhost/127.0.0.1:5173 plus `CORS_ORIGINS` env. */
+   corsOrigins?: string[];
+   room?: Partial<Omit<RaceRoomConfig, 'catalog' | 'leaderboard'>>;
++  /** Serve the built client (e.g. client/dist) from this directory on every non-API GET. Off when unset. */
++  staticDir?: string;
+   /** Install SIGINT/SIGTERM handlers (production entry point only). */
+   handleSignals?: boolean;
+ }
+@@ -29,12 +33,43 @@ export interface RunningServer {
+   close(): Promise<void>;
+ }
+ 
++const MIME: Record<string, string> = {
++  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
++  '.json': 'application/json', '.glb': 'model/gltf-binary', '.png': 'image/png', '.jpg': 'image/jpeg',
++  '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.webp': 'image/webp', '.woff2': 'font/woff2', '.wasm': 'application/wasm',
++};
++
++/** Serves a file from `root` (SPA fallback to index.html). Returns false if nothing was served. */
++function serveStatic(root: string, pathname: string, req: http.IncomingMessage, res: http.ServerResponse): boolean {
++  let rel: string;
++  try { rel = decodeURIComponent(pathname); } catch { return false; }
++  let file = resolve(root, '.' + (rel.endsWith('/') ? rel + 'index.html' : rel));
++  if (file !== root && !file.startsWith(root + sep)) return false; // path traversal
++  let st = statSync(file, { throwIfNoEntry: false });
++  if (!st?.isFile()) {
++    if (extname(rel)) return false; // missing asset -> 404, not index.html
++    file = resolve(root, 'index.html');
++    st = statSync(file, { throwIfNoEntry: false });
++    if (!st?.isFile()) return false;
++  }
++  const hashed = file.startsWith(resolve(root, 'assets') + sep);
++  res.writeHead(200, {
++    'Content-Type': MIME[extname(file).toLowerCase()] ?? 'application/octet-stream',
++    'Content-Length': st.size,
++    'Cache-Control': hashed ? 'public, max-age=31536000, immutable' : 'no-cache',
++  });
++  if (req.method === 'HEAD') res.end();
++  else createReadStream(file).pipe(res);
++  return true;
++}
++
+ export const DEFAULT_CORS_ORIGINS = ['http://localhost:5173', 'http://127.0.0.1:5173'];
+ 
+ export async function startServer(opts: StartOptions = {}): Promise<RunningServer> {
+   const catalog = opts.catalog ?? genericCatalog();
+   const leaderboard = new Leaderboard(opts.dbPath === undefined ? ':memory:' : opts.dbPath);
+   const origins = new Set(opts.corsOrigins ?? DEFAULT_CORS_ORIGINS);
++  const staticRoot = opts.staticDir ? resolve(opts.staticDir) : null;
+ 
+   const corsHeaders = (req: http.IncomingMessage): Record<string, string> => {
+     const origin = req.headers.origin;
+@@ -58,12 +93,13 @@ export async function startServer(opts: StartOptions = {}): Promise<RunningServe
+       res.end(JSON.stringify(body));
+     };
+     if (req.method === 'OPTIONS') { res.writeHead(204, corsHeaders(req)); res.end(); return; }
+-    if (req.method !== 'GET') return send(405, { error: 'method not allowed' });
++    if (req.method !== 'GET' && req.method !== 'HEAD') return send(405, { error: 'method not allowed' });
+     if (url.pathname === '/health') {
+       return send(200, { ok: true, uptimeS: Math.round(process.uptime()), persistent: leaderboard.persistent });
+     }
+     const lb = /^\/leaderboard\/([a-z0-9-]{1,32})$/.exec(url.pathname);
+     if (lb) return send(200, { trackId: lb[1], entries: leaderboard.top(lb[1], LEADERBOARD_LIMIT) });
++    if (staticRoot && serveStatic(staticRoot, url.pathname, req, res)) return;
+     send(404, { error: 'not found' });
+   });
+ 
+diff --git a/server/src/index.ts b/server/src/index.ts
+index 51c962a..4216076 100644
+--- a/server/src/index.ts
++++ b/server/src/index.ts
+@@ -7,6 +7,7 @@ import { defaultCatalog } from './sharedTracks';
+ const here = dirname(fileURLToPath(import.meta.url));
+ const port = Number(process.env.PORT ?? DEFAULT_PORT);
+ const dbPath = process.env.LEADERBOARD_DB ?? resolve(here, '../data/leaderboard.sqlite');
++const staticDir = process.env.STATIC_DIR || undefined;
+ const extraOrigins = (process.env.CORS_ORIGINS ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+ 
+ const server = await startServer({
+@@ -14,7 +15,8 @@ const server = await startServer({
+   dbPath,
+   catalog: defaultCatalog(),
+   corsOrigins: [...DEFAULT_CORS_ORIGINS, ...extraOrigins],
++  staticDir,
+   handleSignals: true,
+   room: { log: true },
+ });
+-console.log(`[server] listening on ${server.url} (ws + http), leaderboard ${server.leaderboard.persistent ? dbPath : 'memory-only'}`);
++console.log(`[server] listening on ${server.url} (ws + http), leaderboard ${server.leaderboard.persistent ? dbPath : 'memory-only'}${staticDir ? `, static ${staticDir}` : ''}`);

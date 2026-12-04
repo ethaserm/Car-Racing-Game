@@ -1,0 +1,19 @@
+# Keep the build context small and never ship local state into the image.
+**/node_modules
+**/dist
+**/*.log
+.git
+.gitignore
+.claude
+.dockerignore
+Dockerfile
+fly.toml
+render.yaml
+docs
+README.md
+server/data
+**/*.sqlite
+**/*.sqlite-*
+tools/blender/**/renders
+.env
+.env.*

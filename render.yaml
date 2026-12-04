@@ -1,0 +1,21 @@
+# Optional: Render.com blueprint (alternative to Fly). Persistent disks need a paid instance type.
+services:
+  - type: web
+    name: drift-racer
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    plan: starter
+    region: frankfurt
+    numInstances: 1
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: LEADERBOARD_DB
+        value: /data/leaderboard.sqlite
+      - key: STATIC_DIR
+        value: /app/client/dist
+    disk:
+      name: leaderboard
+      mountPath: /data
+      sizeGB: 1
