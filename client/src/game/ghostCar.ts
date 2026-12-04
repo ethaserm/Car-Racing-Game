@@ -26,17 +26,25 @@ export class GhostCar {
   private label: THREE.Sprite | null = null;
 
   constructor(private scene: THREE.Scene) {
-    const { group } = buildCarMesh();
-    group.traverse((o) => {
-      const m = o as THREE.Mesh;
-      if (!m.isMesh) return;
-      const src = m.material as THREE.MeshLambertMaterial;
-      const mat = src.clone();
-      mat.color.lerp(new THREE.Color(GHOST_COLOR), 0.65);
-      mat.transparent = true; mat.opacity = OPACITY; mat.depthWrite = false;
-      m.material = mat;
-      this.materials.push(mat);
-    });
+    const car = buildCarMesh();
+    const { group } = car;
+    const ghostify = () => {
+      this.materials.forEach((m) => m.dispose());
+      this.materials = [];
+      group.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (!m.isMesh) return;
+        const src = m.material as THREE.MeshLambertMaterial;
+        const mat = src.clone();
+        mat.color.lerp(new THREE.Color(GHOST_COLOR), 0.65);
+        mat.transparent = true; mat.opacity = OPACITY; mat.depthWrite = false;
+        m.material = mat;
+        m.castShadow = false;
+        this.materials.push(mat);
+      });
+    };
+    ghostify();
+    car.onReady(ghostify);
     if (typeof document !== 'undefined') {
       this.label = makeLabel();
       group.add(this.label);
