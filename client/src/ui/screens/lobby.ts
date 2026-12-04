@@ -189,7 +189,7 @@ export function createLobby(a: {
     const inLobby = v.phase === 'lobby';
     ready.hidden = !inLobby || !self || self.spectator;
     if (self) {
-      ready.querySelector('.mbtn-label')!.textContent = self.ready ? 'Not ready' : "I'm ready";
+      ready.querySelector('.mbtn-label')!.textContent = self.ready ? "You're ready · tap to undo" : "I'm ready";
       ready.classList.toggle('mbtn-go', !self.ready);
       ready.setAttribute('aria-pressed', String(self.ready));
     }
