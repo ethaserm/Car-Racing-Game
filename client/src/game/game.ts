@@ -237,6 +237,7 @@ export async function startGame(root: HTMLElement): Promise<void> {
     carMesh.group.rotation.set(0, heading, 0);
     carMesh.group.rotation.z = THREE.MathUtils.clamp(-slip * 0.1, -0.15, 0.15);
     for (const w of carMesh.wheels) w.rotation.x += (car.speedKmh / 3.6) * frameDt / 0.42;
+    carMesh.setSteer(inp.steer);
 
     // chase camera
     const speedT = Math.min(1, car.speedKmh / MAX_SPEED_KMH);
