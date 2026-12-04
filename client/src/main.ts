@@ -1,3 +1,3 @@
-import { startGame } from './game/game';
+import { createMenu } from './ui/menu';
 
-startGame(document.getElementById('app') as HTMLElement);
+createMenu(document.getElementById('app') as HTMLElement);

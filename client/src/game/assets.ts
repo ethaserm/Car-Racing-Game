@@ -345,7 +345,19 @@ function findNode(scene: THREE.Object3D, name: string): THREE.Object3D | null {
   return found;
 }
 
-export async function loadAssets(): Promise<Assets> {
+let assetsPromise: Promise<Assets> | null = null;
+
+/**
+ * Loads props.glb once per page and caches the resulting templates across game sessions (quick restart and
+ * track switches never re-download or rebuild them). Template geometries/materials are shared and must not be
+ * disposed by a session.
+ */
+export function loadAssets(): Promise<Assets> {
+  if (!assetsPromise) assetsPromise = buildAssets().catch((err) => { assetsPromise = null; throw err; });
+  return assetsPromise;
+}
+
+async function buildAssets(): Promise<Assets> {
   let gltfScene: THREE.Object3D | null = null;
   try {
     const gltf = await new GLTFLoader().loadAsync(`${import.meta.env.BASE_URL}models/props.glb`);

@@ -20,6 +20,8 @@ export interface Post {
   readonly enabled: boolean;
   render(): void;
   setSize(w: number, h: number): void;
+  /** Free the composer's render targets and pass materials. */
+  dispose(): void;
 }
 
 /**
@@ -29,7 +31,7 @@ export interface Post {
  */
 export function createPost(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, quality: Quality): Post {
   if (quality === 'low') {
-    return { enabled: false, render: () => renderer.render(scene, camera), setSize: () => {} };
+    return { enabled: false, render: () => renderer.render(scene, camera), setSize: () => {}, dispose: () => {} };
   }
   const size = renderer.getDrawingBufferSize(new THREE.Vector2());
   const target = new THREE.WebGLRenderTarget(size.x, size.y, { type: THREE.HalfFloatType, samples: 4 });
@@ -37,13 +39,19 @@ export function createPost(renderer: THREE.WebGLRenderer, scene: THREE.Scene, ca
   composer.addPass(new RenderPass(scene, camera));
   const bloom = new UnrealBloomPass(new THREE.Vector2(size.x / 2, size.y / 2), 0.32, 0.55, 0.92);
   composer.addPass(bloom);
-  composer.addPass(new OutputPass());
+  const output = new OutputPass();
+  composer.addPass(output);
   return {
     enabled: true,
     render: () => composer.render(),
     setSize(w, h) {
       composer.setPixelRatio(renderer.getPixelRatio());
       composer.setSize(w, h);
+    },
+    dispose() {
+      bloom.dispose();
+      output.dispose();
+      composer.dispose();
     },
   };
 }

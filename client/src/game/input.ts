@@ -5,17 +5,31 @@ export class KeyInput {
   private jumpQueued = false;
   restartQueued = false;
 
+  private onDown = (e: KeyboardEvent) => {
+    if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
+    if (!e.repeat) {
+      if (e.code === 'Space') this.jumpQueued = true;
+      if (e.code === 'KeyR') this.restartQueued = true;
+    }
+    this.down.add(e.code);
+  };
+  private onUp = (e: KeyboardEvent) => { this.down.delete(e.code); };
+  private onBlur = () => { this.down.clear(); };
+
   constructor() {
-    addEventListener('keydown', (e) => {
-      if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
-      if (!e.repeat) {
-        if (e.code === 'Space') this.jumpQueued = true;
-        if (e.code === 'KeyR') this.restartQueued = true;
-      }
-      this.down.add(e.code);
-    });
-    addEventListener('keyup', (e) => this.down.delete(e.code));
-    addEventListener('blur', () => this.down.clear());
+    addEventListener('keydown', this.onDown);
+    addEventListener('keyup', this.onUp);
+    addEventListener('blur', this.onBlur);
+  }
+
+  /** Forget held keys and queued presses (used when pausing / restarting). */
+  clear() { this.down.clear(); this.jumpQueued = false; this.restartQueued = false; }
+
+  dispose() {
+    removeEventListener('keydown', this.onDown);
+    removeEventListener('keyup', this.onUp);
+    removeEventListener('blur', this.onBlur);
+    this.clear();
   }
 
   private k(...c: string[]) { return c.some((x) => this.down.has(x)); }
