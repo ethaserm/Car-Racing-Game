@@ -21,7 +21,7 @@
 .hud-btn:active { transform: translateY(3px); box-shadow: 0 2px 0 #D6C39B; }
 .hud-seed { font-size: 14px; }
 .hud-seed-label { opacity: .6; font-family: 'Nunito', sans-serif; font-weight: 800; text-transform: uppercase; letter-spacing: .06em; font-size: 11px; }
-.hud-seed-val { max-width: 14ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hud-seed-val { color: #668D10; max-width: 14ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .hud-timer { font-family: 'Fredoka', sans-serif; font-weight: 700; font-size: clamp(40px, 7vw, 72px); line-height: 1; color: #fff;
   background: transparent; border-radius: 24px; padding: 2px 14px; font-variant-numeric: tabular-nums;
@@ -64,7 +64,7 @@
 .hud-tbtn { min-width: 64px; min-height: 64px; padding: 0 16px; border: 0; border-radius: 18px; background: #FFF6E3; color: var(--ink);
   box-shadow: 0 5px 0 #D6C39B; font-family: 'Fredoka', sans-serif; font-weight: 700; font-size: 18px; }
 .hud-tbtn:active { transform: translateY(3px); box-shadow: 0 2px 0 #D6C39B; }
-.hud-tbtn-jump { background: var(--jump); color: #fff; box-shadow: 0 5px 0 #A8321F; min-width: 88px; min-height: 88px; border-radius: 50%; font-size: 20px; }
+.hud-tbtn-jump { border: none; background: var(--jump); color: #fff; box-shadow: 0 5px 0 #A8321F; min-width: 88px; min-height: 88px; border-radius: 50%; font-size: 20px; }
 .hud-tbtn-drift { background: var(--ghost); color: #fff; box-shadow: 0 5px 0 var(--ghost-shadow); }
 .hud-tbtn-drive { background: var(--forest); color: #fff; box-shadow: 0 5px 0 #1d5a40; min-height: 88px; }
 /* Left/Right sit beside Jump */
