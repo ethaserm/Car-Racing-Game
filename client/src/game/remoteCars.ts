@@ -77,8 +77,11 @@ export class RemoteCarsView {
   pose(id: string): Pose | null { return this.cars.get(id)?.pose ?? null; }
   get ids(): string[] { return [...this.cars.keys()]; }
 
-  /** Call once per render frame. `simDt` is 0 while paused (wheels / sparks freeze). */
-  update(frameDt: number, camera: THREE.Camera, simDt = frameDt): void {
+  /**
+   * Call once per render frame, before placing the camera (so a spectator camera can follow a fresh pose).
+   * `simDt` = 0 freezes wheels / sparks. Name tags are updated separately with updateTags(camera).
+   */
+  update(frameDt: number, simDt = frameDt): void {
     if (this.disposed) return;
     const poses = this.conn.remotePoses();
     const players = this.conn.state?.players ?? {};
@@ -115,15 +118,6 @@ export class RemoteCarsView {
       r.car.setSteer(THREE.MathUtils.clamp(r.yawRate / 1.2, -1, 1));
       g.updateMatrixWorld();
 
-      // name tag: constant-ish screen size up close, grows slightly with distance, fades out far away
-      const d = camera.position.distanceTo(g.position);
-      const k = Math.max(1, d / 22);
-      r.tag.scale.set(3.2 * k, 0.8 * k, 1);
-      r.tag.position.y = TAG_HEIGHT_M + 0.1 * k;
-      const fade = 1 - THREE.MathUtils.clamp((d - TAG_NEAR_M) / (TAG_FAR_M - TAG_NEAR_M), 0, 1);
-      r.tag.material.opacity = fade;
-      r.tag.visible = fade > 0.01;
-
       // drift sparks by tier from the rear wheels
       if (pose.driftTier > 0 && simDt > 0) {
         r.spark += simDt * SPARKS_PER_SEC;
@@ -139,6 +133,19 @@ export class RemoteCarsView {
       } else r.spark = 0;
     }
     if (simDt > 0) this.sparks.update(simDt);
+  }
+
+  /** Name tags: constant-ish screen size (grow with distance past ~22 m), fade out between TAG_NEAR_M and TAG_FAR_M. */
+  updateTags(camera: THREE.Camera): void {
+    for (const r of this.cars.values()) {
+      const d = camera.position.distanceTo(r.car.group.position);
+      const k = Math.max(1, d / 22);
+      r.tag.scale.set(3.2 * k, 0.8 * k, 1);
+      r.tag.position.y = TAG_HEIGHT_M + 0.1 * k;
+      const fade = 1 - THREE.MathUtils.clamp((d - TAG_NEAR_M) / (TAG_FAR_M - TAG_NEAR_M), 0, 1);
+      r.tag.material.opacity = fade;
+      r.tag.visible = fade > 0.01;
+    }
   }
 
   private add(id: string, pose: Pose): Remote {

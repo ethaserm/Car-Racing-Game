@@ -77,6 +77,8 @@ declare global {
       setDebugView(v: DebugView | null): void;
       /** Debug / bots: replace keyboard input (null restores it). */
       setInputOverride(fn: (() => Input) | null): void;
+      /** Debug: online respawn as if T was pressed (false on cooldown / offline). */
+      respawn(): boolean;
     };
     /**
      * Debug helper bypassing the UI: connect, create or join a room, ready up, and when the countdown starts
@@ -149,6 +151,12 @@ export async function startGame(root: HTMLElement, opts: GameOptions = { trackId
 
   const carMesh = buildCarMesh();
   scene.add(carMesh.group);
+  let ownColor = '';
+  const syncOwnColor = () => {
+    const c = online?.conn.state?.players[online.selfId]?.color;
+    if (c && c !== ownColor) { ownColor = c; carMesh.setBodyColor(c); }
+  };
+  syncOwnColor();
   const sparks = new Sparks();
   scene.add(sparks.points);
   const lines = new SpeedLines();
@@ -394,7 +402,9 @@ export async function startGame(root: HTMLElement, opts: GameOptions = { trackId
       placeCar(m.x, m.y ?? 0, m.z, m.heading ?? car.heading);
     }));
     unsubs.push(online.conn.onState((st) => {
-      if (disposed || raceGo) return;
+      if (disposed) return;
+      syncOwnColor();
+      if (raceGo) return;
       // before the start: follow lap count / grid slot changes (e.g. game started right as the countdown began)
       LAPS = roomLaps();
       const slot = st.players[online.selfId]?.grid ?? 0;
@@ -495,6 +505,7 @@ export async function startGame(root: HTMLElement, opts: GameOptions = { trackId
     for (const w of carMesh.wheels) w.rotation.x += (car.speedKmh / 3.6) * simDt / 0.42;
     carMesh.setSteer(steerShown);
 
+    remoteView?.update(frameDt);
     // chase camera (online, after finishing: follows the leading racer still on track)
     let fx = x, fy = y, fz = z, fh = heading, fSpeed = car.speedKmh;
     let boost = Math.min(1, car.boostLeft > 0 ? car.boostStrength / 0.5 : 0);
@@ -548,7 +559,7 @@ export async function startGame(root: HTMLElement, opts: GameOptions = { trackId
     }
     focus.set(fx, fy, fz);
     world.update(now / 1000, focus, camera);
-    remoteView?.update(frameDt, camera);
+    remoteView?.updateTags(camera);
 
     // ghost replay (hidden before the clock starts, after finishing, or when toggled off)
     const gf = ghost && ghostOn && !finished && timeMs > 0 ? sampleGhost(ghost, elapsedMs) : null;
@@ -634,6 +645,7 @@ export async function startGame(root: HTMLElement, opts: GameOptions = { trackId
     get car() { return car; }, restart, scene, track, session,
     setDebugView(v) { debugView = v; },
     setInputOverride(fn) { inputOverride = fn; },
+    respawn: () => (!paused ? respawn() : false),
     get race() {
       return {
         trackId, lengthM: LAP_LEN, lap: Math.min(lapsDone + 1, LAPS), laps: LAPS, nextCp, nCheckpoints: N_CP, finished, paused, lapTimes, bestMs, timeMs, s: lastS, lateral,
