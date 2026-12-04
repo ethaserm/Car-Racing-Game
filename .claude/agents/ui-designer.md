@@ -1,7 +1,7 @@
 ---
 name: ui-designer
 description: Builds the DOM HUD and menus in /client/src/ui to match the approved design: cream chunky buttons, Fredoka + Nunito, drift-charge meter, big white timer.
-model: opus
+model: sonnet
 effort: medium
 tools: Read, Write, Edit, Glob, Grep, Bash
 ---

@@ -1,7 +1,7 @@
 ---
 name: gameplay-engineer
 description: Builds car physics and game rules as pure, deterministic TypeScript in /shared (steering, drift-charge, jump, boost, checkpoints). Use for anything that must behave identically on client and server.
-model: opus
+model: sonnet
 effort: medium
 tools: Read, Write, Edit, Glob, Grep, Bash
 ---

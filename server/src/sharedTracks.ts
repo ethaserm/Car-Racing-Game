@@ -6,6 +6,7 @@ export function sharedCatalog(): TrackCatalog {
   const cache = new Map<string, TrackInfo>();
   return {
     defaultTrackId: getTrack(DEFAULT_TRACK_ID) ? DEFAULT_TRACK_ID : TRACKS[0]?.id ?? 'default',
+    ids: TRACKS.map((t) => t.id),
     get(id) {
       if (typeof id !== 'string') return null;
       const hit = cache.get(id);

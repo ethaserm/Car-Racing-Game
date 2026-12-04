@@ -1,7 +1,7 @@
 ---
 name: client-renderer
 description: Builds the Three.js client: scene, low-poly Golden Hour world, car model, chase camera, particles, input, game loop. Use for anything visual in /client/src/game.
-model: opus
+model: sonnet
 effort: medium
 tools: Read, Write, Edit, Glob, Grep, Bash
 ---

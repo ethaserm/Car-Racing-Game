@@ -6,7 +6,8 @@ import { Server, matchMaker } from '@colyseus/core';
 import { WebSocketTransport } from '@colyseus/ws-transport';
 import { ROOM_NAME } from '@racer/shared';
 import { DEFAULT_ROOM_CONFIG, makeRaceRoom, type RaceRoomConfig } from './RaceRoom';
-import { Leaderboard, LEADERBOARD_LIMIT } from './leaderboard';
+import { Leaderboard, LEADERBOARD_LIMIT, LEADERBOARD_MAX_LIMIT } from './leaderboard';
+import { sanitizeName } from './util';
 import { genericCatalog, type TrackCatalog } from './tracks';
 
 export interface StartOptions {
@@ -97,8 +98,26 @@ export async function startServer(opts: StartOptions = {}): Promise<RunningServe
     if (url.pathname === '/health') {
       return send(200, { ok: true, uptimeS: Math.round(process.uptime()), persistent: leaderboard.persistent });
     }
+    if (url.pathname === '/leaderboard' || url.pathname === '/leaderboard/') {
+      // Summary: podium (top 3) for every known track, plus any other track that has entries.
+      const ids = [...new Set([...(catalog.ids ?? []), ...leaderboard.trackIds()])].filter((id) => catalog.get(id));
+      return send(200, { tracks: ids.map((trackId) => ({ trackId, entries: leaderboard.top(trackId, 3) })) });
+    }
     const lb = /^\/leaderboard\/([a-z0-9-]{1,32})$/.exec(url.pathname);
-    if (lb) return send(200, { trackId: lb[1], entries: leaderboard.top(lb[1], LEADERBOARD_LIMIT) });
+    if (lb) {
+      const raw = url.searchParams.get('limit');
+      const n = raw === null ? LEADERBOARD_LIMIT : Number.parseInt(raw, 10);
+      const limit = Number.isFinite(n) ? Math.min(LEADERBOARD_MAX_LIMIT, Math.max(1, n)) : LEADERBOARD_LIMIT;
+      return send(200, { trackId: lb[1], entries: leaderboard.top(lb[1], limit) });
+    }
+    const rk = /^\/leaderboard\/([a-z0-9-]{1,32})\/rank$/.exec(url.pathname);
+    if (rk) {
+      const raw = url.searchParams.get('name');
+      if (!raw || !raw.trim()) return send(400, { error: 'name required' });
+      // Names on the board went through sanitizeName when the racer joined; match the same form.
+      const info = leaderboard.rank(rk[1], sanitizeName(raw, ''));
+      return info ? send(200, { trackId: rk[1], name: sanitizeName(raw, ''), ...info }) : send(404, { error: 'no entry' });
+    }
     if (staticRoot && serveStatic(staticRoot, url.pathname, req, res)) return;
     send(404, { error: 'not found' });
   });

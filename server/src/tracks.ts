@@ -25,6 +25,8 @@ export interface TrackInfo {
 export interface TrackCatalog {
   defaultTrackId: string;
   get(trackId: string): TrackInfo | null;
+  /** Known track ids in display order (used by the GET /leaderboard summary). Optional for open catalogs. */
+  ids?: string[];
 }
 
 export interface CheckpointRules {
@@ -60,6 +62,7 @@ export function genericCatalog(opts: { defaultTrackId?: string; checkpointCount?
   const allowed = opts.ids ? new Set(opts.ids) : null;
   return {
     defaultTrackId: opts.defaultTrackId ?? opts.ids?.[0] ?? 'default',
+    ids: opts.ids ? [...opts.ids] : undefined,
     get(id) {
       if (typeof id !== 'string' || !/^[a-z0-9-]{1,32}$/.test(id)) return null;
       if (allowed && !allowed.has(id)) return null;

@@ -1,7 +1,7 @@
 ---
 name: netcode-engineer
 description: Builds the Colyseus server and client networking: rooms, ready-up, state sync, checkpoint validation, leaderboards. Use from Phase 3 onward.
-model: opus
+model: sonnet
 effort: medium
 tools: Read, Write, Edit, Glob, Grep, Bash
 ---

@@ -38,6 +38,34 @@ describe('Leaderboard', () => {
   });
 });
 
+describe('Leaderboard.rank', () => {
+  it('ranks a name by its best finish, including beyond the cached top 100 (SQLite)', () => {
+    const lb = new Leaderboard(join(dir, 'rank.sqlite'));
+    for (let i = 0; i < 150; i++) lb.add({ trackId: 'r', name: `p${i}`, totalMs: 10_000 + i * 10, bestLapMs: 3000, createdAt: i });
+    lb.add({ trackId: 'r', name: 'p140', totalMs: 9_000, bestLapMs: 2900, createdAt: 200 }); // p140 improves to 1st
+    lb.add({ trackId: 'r', name: 'slow', totalMs: 99_000, bestLapMs: 9000, createdAt: 201 });
+    lb.add({ trackId: 'r', name: 'slow', totalMs: 98_000, bestLapMs: 8000, createdAt: 202 });
+    expect(lb.rank('r', 'p140')).toEqual({ rank: 1, totalMs: 9_000, bestLapMs: 2900, total: 153 });
+    expect(lb.rank('r', 'p0')).toMatchObject({ rank: 2, totalMs: 10_000 });
+    expect(lb.rank('r', 'slow')).toEqual({ rank: 152, totalMs: 98_000, bestLapMs: 8000, total: 153 });
+    expect(lb.rank('r', 'nobody')).toBeNull();
+    expect(lb.rank('other', 'p0')).toBeNull();
+    lb.close();
+
+    const again = new Leaderboard(join(dir, 'rank.sqlite'));
+    expect(again.rank('r', 'slow')).toMatchObject({ rank: 152, total: 153 }); // cold cache, from SQL
+    expect(again.trackIds()).toEqual(['r']);
+    again.close();
+  });
+
+  it('ranks memory-only boards exactly', () => {
+    const lb = new Leaderboard(null);
+    for (let i = 0; i < 120; i++) lb.add({ trackId: 'm', name: `p${i}`, totalMs: 1000 + i, bestLapMs: 100, createdAt: i });
+    expect(lb.rank('m', 'p119')).toEqual({ rank: 120, totalMs: 1119, bestLapMs: 100, total: 120 });
+    expect(lb.trackIds()).toEqual(['m']);
+  });
+});
+
 describe('util', () => {
   it('room codes are 3 letters + 3 digits', () => {
     for (let i = 0; i < 200; i++) expect(randomCode()).toMatch(ROOM_CODE_RE);
