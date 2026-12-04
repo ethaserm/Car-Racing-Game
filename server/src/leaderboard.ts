@@ -1,7 +1,7 @@
 import { createRequire } from 'node:module';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
-import type { LeaderboardRow } from '../../client/src/net/protocol';
+import type { LeaderboardRow } from '@racer/shared';
 
 export const LEADERBOARD_LIMIT = 20;
 const CACHE_PER_TRACK = 100;

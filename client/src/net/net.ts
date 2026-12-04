@@ -15,6 +15,7 @@ import { RemoteCars, INTERP_DELAY_MS, type Pose } from './interp';
 
 export * from './protocol';
 export { RemoteCars, InterpBuffer, lerpAngle, wrapAngle, INTERP_DELAY_MS } from './interp';
+export type { Pose, Snapshot } from './interp';
 
 /** Anything car-like (the shared CarState satisfies this). */
 export interface CarLike {
@@ -142,6 +143,15 @@ export class RaceConnection {
     return true;
   }
   sendCheckpoint(index: number, t = this.raceTimeMs()): void { this.send('checkpoint', { index, t: Math.round(t) }); }
+  /**
+   * Announce a legitimate teleport back onto the track (speed 0). The server accepts it at most once per
+   * RESPAWN_COOLDOWN_MS and only near the last accepted checkpoint; otherwise it replies `rejected` (kind 'respawn').
+   * The next sendState() is forced out so the new pose follows immediately.
+   */
+  sendRespawn(pose: { x: number; y: number; z: number; heading: number }): void {
+    this.send('respawn', { x: pose.x, y: pose.y, z: pose.z, heading: pose.heading });
+    this.lastSentAt = -Infinity;
+  }
   setName(name: string): void { this.send('setName', { name }); }
   setColor(color: string): void { this.send('setColor', { color }); }
   setReady(ready = true): void { this.send('setReady', { ready }); }

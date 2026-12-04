@@ -1,6 +1,9 @@
 import * as THREE from 'three';
-import { createCar, stepCar, applyWallHit, DT, MAX_SPEED_KMH, createRecorder, sampleGhost, serializeGhost, parseGhost, pickBest, DEFAULT_TRACK_ID } from '@racer/shared';
-import type { CarState, GhostRun } from '@racer/shared';
+import { createCar, stepCar, applyWallHit, DT, MAX_SPEED_KMH, createRecorder, sampleGhost, serializeGhost, parseGhost, pickBest, DEFAULT_TRACK_ID, RESPAWN_COOLDOWN_MS } from '@racer/shared';
+import type { CarState, GhostRun, Input } from '@racer/shared';
+import { connect } from '../net/net';
+import type { RaceConnection, RaceView, ResultsMsg } from '../net/net';
+import { RemoteCarsView } from './remoteCars';
 import { GhostCar } from './ghostCar';
 import { createHud } from '../ui/hud';
 import { buildWorld } from './world';
@@ -16,6 +19,17 @@ import type { Track } from './track';
 const GHOST_ON_KEY = 'racer.ghost.on';
 const QUALITY_KEY = 'racer.quality';
 const GRASS_CAP_KMH = MAX_SPEED_KMH * 0.6;
+/** Online starting grid: two cars abreast (+-GRID_HALF_GAP_M from the centreline), rows GRID_ROW_M apart. */
+const GRID_FIRST_ROW_M = 6;
+const GRID_ROW_M = 8;
+const GRID_HALF_GAP_M = 2.5;
+/** Online: throttle held but slower than this for STUCK_S seconds => automatic respawn. */
+const STUCK_KMH = 5;
+const STUCK_S = 3;
+/** Client-side respawn cooldown (a bit longer than the server's so clock jitter never trips 'too-frequent'). */
+const RESPAWN_CLIENT_COOLDOWN_MS = RESPAWN_COOLDOWN_MS + 250;
+/** After finishing online, follow the next racer still on track after this delay. */
+const SPECTATE_AFTER_MS = 2000;
 
 export interface GameOptions {
   trackId: string;
@@ -23,6 +37,12 @@ export interface GameOptions {
   onPauseRequest?: () => void;
   /** Reserved for the game asking the host to leave the race (not triggered by the game itself yet). */
   onExit?: () => void;
+  /**
+   * Online race. The session starts paused with the car on its grid slot; the host calls resume() when
+   * conn.raceTimeMs() reaches 0. The race clock is the server clock, the ghost is disabled, no single-player
+   * results overlay is shown, and dispose() does NOT leave the room.
+   */
+  online?: { conn: RaceConnection; selfId: string };
 }
 
 export interface GameSession {
@@ -42,6 +62,11 @@ interface RaceInfo {
   trackId: string; lengthM: number; lap: number; laps: number; nextCp: number; nCheckpoints: number; finished: boolean; paused: boolean;
   lapTimes: number[]; bestMs: number | null; timeMs: number; s: number; lateral: number;
   ghost: { available: boolean; on: boolean; totalMs: number | null; deltaMs: number | null; visible: boolean };
+  online: { code: string; position: number; players: number; remotes: string[]; spectating: string | null; respawns: number } | null;
+}
+interface DebugOnline {
+  conn: RaceConnection; code: string; selfId: string; session: GameSession | null;
+  results: ResultsMsg | null; laps: { id: string; lap: number; lapMs: number }[]; error: string | null;
 }
 interface DebugView { pos: [number, number, number]; look: [number, number, number]; fov?: number }
 declare global {
@@ -50,7 +75,15 @@ declare global {
       readonly car: CarState; restart(): void; readonly scene: THREE.Scene; readonly track: Track; readonly session: GameSession; readonly race: RaceInfo;
       /** Debug: override the chase camera (null restores it). */
       setDebugView(v: DebugView | null): void;
+      /** Debug / bots: replace keyboard input (null restores it). */
+      setInputOverride(fn: (() => Input) | null): void;
     };
+    /**
+     * Debug helper bypassing the UI: connect, create or join a room, ready up, and when the countdown starts
+     * dispose any current session, start this game online and resume it at race start. Resolves after readying.
+     */
+    __debugOnline?: (mode: 'create' | 'join', code?: string, o?: { name?: string; trackId?: string; laps?: number; url?: string }) => Promise<{ code: string; selfId: string }>;
+    __online?: DebugOnline;
     /** Debug helper: dispose the current session and start `trackId` in the same root. */
     __debugStart?: (trackId: string) => Promise<GameSession>;
   }
@@ -70,7 +103,8 @@ export async function startGame(root: HTMLElement, opts: GameOptions = { trackId
   const BEST_KEY = `racer.best.${trackId}`;
   const GHOST_KEY = `racer.ghost.${trackId}`;
   const GHOST_SPLITS_KEY = `racer.ghostSplits.${trackId}`;
-  const { laps: LAPS, nCheckpoints: N_CP, lengthM: LAP_LEN, wallHalf: WALL_HALF, roadHalf: ROAD_HALF, checkpointS } = track;
+  const online = opts.online ?? null;
+  const { laps: TRACK_LAPS, nCheckpoints: N_CP, lengthM: LAP_LEN, wallHalf: WALL_HALF, roadHalf: ROAD_HALF, checkpointS } = track;
 
   const loadBest = (): number | null => { const v = parseFloat(storage.get(BEST_KEY) ?? ''); return Number.isFinite(v) ? v : null; };
   const loadGhost = (): { run: GhostRun | null; splits: number[] | null } => {
@@ -86,6 +120,13 @@ export async function startGame(root: HTMLElement, opts: GameOptions = { trackId
       return { run, splits };
     } catch { return { run: null, splits: null }; }
   };
+
+  const me = () => (online ? online.conn.state?.players[online.selfId] : undefined);
+  const roomLaps = () => {
+    const l = online?.conn.state?.laps;
+    return l && l > 0 ? l : TRACK_LAPS;
+  };
+  let LAPS = online ? roomLaps() : TRACK_LAPS;
 
   // assets first (cached across sessions), so a failed load leaves nothing behind
   const assets = await loadAssets();
@@ -114,18 +155,24 @@ export async function startGame(root: HTMLElement, opts: GameOptions = { trackId
   camera.add(lines.mesh);
 
   const hud = createHud(root);
+  if (online) {
+    // ghost is disabled online: hide its pill
+    const pill = root.querySelector<HTMLElement>('.hud-ghost');
+    if (pill) pill.style.display = 'none';
+  }
   const input = new KeyInput();
   const ghostCar = new GhostCar(scene);
   const rec = createRecorder(trackId);
-  const loaded = loadGhost();
+  const loaded = online ? { run: null, splits: null } : loadGhost();
   let ghost: GhostRun | null = loaded.run;
   let ghostSplits: number[] | null = loaded.splits;
-  let ghostOn = storage.get(GHOST_ON_KEY) !== '0';
+  let ghostOn = online ? false : storage.get(GHOST_ON_KEY) !== '0';
   let ghostVisible = false;
   let splits: number[] = []; // race-elapsed ms at each checkpoint crossing this race
   let deltaMs: number | null = null;
   const syncGhostPill = () => hud.setGhost({ available: ghost !== null, on: ghostOn });
   const setGhostEnabled = (on: boolean) => {
+    if (online) return;
     ghostOn = on;
     storage.set(GHOST_ON_KEY, on ? '1' : '0');
     syncGhostPill();
@@ -134,11 +181,23 @@ export async function startGame(root: HTMLElement, opts: GameOptions = { trackId
   syncGhostPill();
 
   const start = track.at(0);
-  const spawn = () => createCar(start.x, start.z, start.h);
+  /** Online grid slot -> pose: 2 abreast, rows GRID_ROW_M apart behind the start line, facing along the road. */
+  const gridPose = (slot: number) => {
+    const row = Math.floor(slot / 2), side = slot % 2 === 0 ? -1 : 1;
+    const p = track.at(LAP_LEN - (GRID_FIRST_ROW_M + row * GRID_ROW_M));
+    const off = side * GRID_HALF_GAP_M; // right-hand normal = (cos h, -sin h)
+    return { x: p.x + Math.cos(p.h) * off, z: p.z - Math.sin(p.h) * off, h: p.h };
+  };
+  let gridSlot = me()?.grid ?? 0;
+  const spawn = () => {
+    if (!online) return createCar(start.x, start.z, start.h);
+    const g = gridPose(gridSlot);
+    return createCar(g.x, g.z, g.h);
+  };
   let car = spawn();
   let prev = { ...car };
   let timeMs = 0;
-  let lastS = 0;
+  let lastS = online ? track.project(car.x, car.z).s : 0;
   let lateral = 0;
   let acc = 0;
   let bestMs: number | null = loadBest();
@@ -147,12 +206,24 @@ export async function startGame(root: HTMLElement, opts: GameOptions = { trackId
   let nextCp = 1;
   let lapStartMs = 0;
   let lapTimes: number[] = [];
-  let paused = false;
+  let paused = !!online; // online: frozen on the grid until the host resumes at race start
   let disposed = false;
   let snapCamera = true;
+  // online-only state
+  let raceGo = false;          // resumed at least once (race started)
+  let stuckT = 0;
+  let lastRespawnAt = -Infinity;
+  let lastCpSentAt = -Infinity;
+  let respawns = 0;
+  let finishedAt = 0;
+  let spectating: string | null = null;
+  let rank = { position: 1, players: 1 };
+  let inputOverride: (() => Input) | null = null;
+  const remoteView = online ? new RemoteCarsView(scene, online.conn, online.selfId) : null;
+  const unsubs: (() => void)[] = [];
 
   const restart = () => {
-    if (disposed) return;
+    if (disposed || online) return; // no restarts in an online race
     car = spawn(); prev = { ...car }; timeMs = 0; finished = false; lastS = 0; lateral = 0;
     lapsDone = 0; nextCp = 1; lapStartMs = 0; lapTimes = []; acc = 0;
     splits = []; deltaMs = null;
@@ -173,6 +244,7 @@ export async function startGame(root: HTMLElement, opts: GameOptions = { trackId
 
   function finishRace() {
     finished = true;
+    if (online) { finishedAt = performance.now(); return; } // server results are shown by the UI
     const run = rec.finish(timeMs);
     const nb = pickBest(ghost, run);
     if (nb === run) {
@@ -192,12 +264,12 @@ export async function startGame(root: HTMLElement, opts: GameOptions = { trackId
     lapsDone++;
     if (bestMs === null || t < bestMs) {
       bestMs = t;
-      storage.set(BEST_KEY, String(t));
+      if (!online) storage.set(BEST_KEY, String(t));
     }
     nextCp = 1;
     if (lapsDone >= LAPS) {
       finishRace();
-      hud.showResults({ totalMs: timeMs, lapTimes: [...lapTimes], bestMs: Math.min(...lapTimes) }, restart, opts?.onExit);
+      if (!online) hud.showResults({ totalMs: timeMs, lapTimes: [...lapTimes], bestMs: Math.min(...lapTimes) }, restart, opts?.onExit);
     }
   }
 
@@ -231,10 +303,107 @@ export async function startGame(root: HTMLElement, opts: GameOptions = { trackId
     const target = checkpointS[nextCp % N_CP];
     const dp = wrapHalf(prevS - target), dc = wrapHalf(lastS - target);
     if (dp < 0 && dc >= 0 && dc - dp < LAP_LEN / 4) {
+      if (online) { online.conn.sendCheckpoint(nextCp % N_CP, timeMs); lastCpSentAt = performance.now(); }
       split();
       if (nextCp === 0) completeLap();
       else nextCp = (nextCp + 1) % N_CP;
     }
+  }
+
+  /** Put the car at a pose with zero speed (server snap-back or respawn). */
+  function placeCar(x: number, y: number, z: number, h: number) {
+    car = { ...createCar(x, z, h), y };
+    prev = { ...car };
+    const pr = track.project(x, z);
+    lastS = pr.s; lateral = pr.lateral;
+    stuckT = 0; acc = 0; snapCamera = true;
+  }
+
+  /**
+   * Online respawn: back onto the centreline at the last checkpoint, facing forward, zero speed, announced to the
+   * server as a legitimate teleport. Returns false while on cooldown.
+   */
+  function respawn(): boolean {
+    if (!online || finished) return false;
+    const t = performance.now();
+    if (t - lastRespawnAt < RESPAWN_CLIENT_COOLDOWN_MS) return false;
+    // If our gate progress drifted from the server's (e.g. a rejected checkpoint), adopt the server's, as long as
+    // no checkpoint of ours is still in flight.
+    const sp = me();
+    if (sp && sp.finishedMs < 0 && t - lastCpSentAt > 1500 && (sp.nextCp !== nextCp || sp.lap !== lapsDone)) {
+      nextCp = sp.nextCp; lapsDone = sp.lap;
+    }
+    const s0 = checkpointS[(nextCp - 1 + N_CP) % N_CP];
+    const p = track.at(s0);
+    lastRespawnAt = t;
+    respawns++;
+    placeCar(p.x, 0, p.z, p.h);
+    lastS = s0;
+    online.conn.sendRespawn({ x: car.x, y: car.y, z: car.z, heading: car.heading });
+    return true;
+  }
+
+  /** Arc progress (m) over the whole race from gate bookkeeping + position along the track. */
+  function progressOf(lap: number, next: number, s: number): number {
+    const last = (next - 1 + N_CP) % N_CP;
+    const s0 = checkpointS[last];
+    const seg = track.forwardDist(s0, checkpointS[next % N_CP]) || LAP_LEN;
+    const d = Math.min(seg, Math.max(-LAP_LEN / 4, wrapHalf(s - s0)));
+    return lap * LAP_LEN + s0 + d;
+  }
+
+  /** HUD position: server place once finished, else a live ranking of all racers. */
+  function onlineRanking(st: RaceView | null): { position: number; players: number } {
+    if (!online || !st) return { position: 1, players: 1 };
+    const rows: { id: string; place: number; prog: number }[] = [];
+    for (const p of Object.values(st.players)) {
+      if (p.spectator) continue;
+      if (p.id === online.selfId) {
+        rows.push({ id: p.id, place: p.place, prog: finished ? LAPS * LAP_LEN + 1 : progressOf(lapsDone, nextCp, lastS) });
+      } else {
+        rows.push({ id: p.id, place: p.place, prog: p.finishedMs >= 0 ? LAPS * LAP_LEN + 1 : progressOf(p.lap, p.nextCp, track.project(p.x, p.z).s) });
+      }
+    }
+    if (!rows.some((r) => r.id === online.selfId)) return { position: 1, players: Math.max(1, rows.length) };
+    rows.sort((a, b) => (a.place || 99) - (b.place || 99) || b.prog - a.prog);
+    const self = st.players[online.selfId];
+    const position = self && self.place > 0 ? self.place : rows.findIndex((r) => r.id === online.selfId) + 1;
+    return { position, players: rows.length };
+  }
+
+  /** After finishing: the best-placed racer still on track (null = keep watching our own car). */
+  function spectateTarget(st: RaceView | null): string | null {
+    if (!online || !remoteView || !st) return null;
+    let best: string | null = null, bestProg = -Infinity;
+    for (const id of remoteView.ids) {
+      const p = st.players[id];
+      if (!p || p.spectator || p.finishedMs >= 0 || !p.connected) continue;
+      const prog = progressOf(p.lap, p.nextCp, track.project(p.x, p.z).s);
+      if (prog > bestProg) { bestProg = prog; best = id; }
+    }
+    return best;
+  }
+
+  if (online) {
+    unsubs.push(online.conn.onRejected((m) => {
+      if (disposed || finished) return;
+      if (m.kind !== 'state' && m.kind !== 'respawn') return;
+      // state rejections still in flight from before our respawn refer to the old position
+      if (m.kind === 'state' && performance.now() - lastRespawnAt < 600) return;
+      if (typeof m.x !== 'number' || typeof m.z !== 'number') return;
+      placeCar(m.x, m.y ?? 0, m.z, m.heading ?? car.heading);
+    }));
+    unsubs.push(online.conn.onState((st) => {
+      if (disposed || raceGo) return;
+      // before the start: follow lap count / grid slot changes (e.g. game started right as the countdown began)
+      LAPS = roomLaps();
+      const slot = st.players[online.selfId]?.grid ?? 0;
+      if (slot !== gridSlot) {
+        gridSlot = slot;
+        const c = spawn();
+        placeCar(c.x, 0, c.z, c.heading);
+      }
+    }));
   }
 
   const resize = () => {
@@ -269,6 +438,7 @@ export async function startGame(root: HTMLElement, opts: GameOptions = { trackId
   let raf = 0;
   let steerShown = 0;
   let debugView: DebugView | null = null;
+  const focus = new THREE.Vector3();
 
   function frame(now: number) {
     if (disposed) return;
@@ -279,23 +449,37 @@ export async function startGame(root: HTMLElement, opts: GameOptions = { trackId
     const simDt = paused ? 0 : frameDt;
 
     if (input.restartQueued) { input.restartQueued = false; if (!paused) restart(); }
-    const inp = input.read();
+    if (input.respawnQueued) { input.respawnQueued = false; if (online && !paused) respawn(); }
+    const keys = input.read();
+    const inp = inputOverride ? { ...inputOverride() } : keys;
     if (finished || paused) { inp.throttle = 0; inp.steer = 0; inp.drift = false; inp.jump = false; }
     if (!paused) {
       acc += frameDt;
       while (acc >= DT) {
+        if (online && !finished) timeMs = Math.max(0, online.conn.raceTimeMs());
         prev = { ...car };
         car = stepCar(car, inp, DT);
         inp.jump = false;
         constrain();
         acc -= DT;
-        if (!finished) { timeMs += DT * 1000; rec.sample(timeMs, car); }
+        if (!finished && !online) { timeMs += DT * 1000; rec.sample(timeMs, car); }
+        if (online && !finished) {
+          // stuck (throttle held, not moving) or somehow off the track => respawn
+          stuckT = inp.throttle !== 0 && car.speedKmh < STUCK_KMH ? stuckT + DT : 0;
+          const off = !Number.isFinite(car.x + car.y + car.z) || Math.abs(lateral) > WALL_HALF + 1 || car.y < -5;
+          if (off || stuckT > STUCK_S) respawn();
+        }
       }
       steerShown = inp.steer;
     }
+    if (online) online.conn.sendState(car); // throttled to 20 Hz inside; also while frozen on the grid
     const a = acc / DT;
     // Race-elapsed time matching the interpolated render state; drives both HUD timer and ghost.
-    const elapsedMs = finished ? timeMs : Math.max(0, timeMs - (1 - a) * DT * 1000);
+    // Online the clock is the server's race clock.
+    const elapsedMs = online
+      ? (finished ? timeMs : Math.max(0, online.conn.raceTimeMs()))
+      : finished ? timeMs : Math.max(0, timeMs - (1 - a) * DT * 1000);
+    const roomState = online ? online.conn.state : null;
 
     const x = prev.x + (car.x - prev.x) * a;
     const y = prev.y + (car.y - prev.y) * a;
@@ -311,19 +495,29 @@ export async function startGame(root: HTMLElement, opts: GameOptions = { trackId
     for (const w of carMesh.wheels) w.rotation.x += (car.speedKmh / 3.6) * simDt / 0.42;
     carMesh.setSteer(steerShown);
 
-    // chase camera
-    const speedT = Math.min(1, car.speedKmh / MAX_SPEED_KMH);
-    const boost = Math.min(1, car.boostLeft > 0 ? car.boostStrength / 0.5 : 0);
-    if (snapCamera) camHeading = heading;
-    let camDh = heading - camHeading;
+    // chase camera (online, after finishing: follows the leading racer still on track)
+    let fx = x, fy = y, fz = z, fh = heading, fSpeed = car.speedKmh;
+    let boost = Math.min(1, car.boostLeft > 0 ? car.boostStrength / 0.5 : 0);
+    if (online && finished && performance.now() - finishedAt > SPECTATE_AFTER_MS) {
+      if (!spectating || !remoteView?.pose(spectating) || (roomState?.players[spectating]?.finishedMs ?? 0) >= 0) {
+        const next = spectateTarget(roomState);
+        if (next !== spectating) { spectating = next; snapCamera = true; }
+      }
+      const p = spectating ? remoteView?.pose(spectating) : null;
+      if (p) { fx = p.x; fy = p.y; fz = p.z; fh = p.heading; fSpeed = p.speedKmh; boost = 0; }
+    }
+    const speedT = Math.min(1, fSpeed / MAX_SPEED_KMH);
+    const camDt = spectating ? frameDt : simDt;
+    if (snapCamera) camHeading = fh;
+    let camDh = fh - camHeading;
     camDh = Math.atan2(Math.sin(camDh), Math.cos(camDh));
-    camHeading += camDh * Math.min(1, simDt * 5);
+    camHeading += camDh * Math.min(1, camDt * 5);
     const back = 7.5 + speedT * 1.5, up = 3.2 + speedT * 0.4;
-    tmp.set(x - Math.sin(camHeading) * back, y * 0.5 + up, z - Math.cos(camHeading) * back);
-    if (snapCamera || frameDt > 0.09 || camPos.lengthSq() === 0) camPos.copy(tmp); else camPos.lerp(tmp, Math.min(1, simDt * 8));
+    tmp.set(fx - Math.sin(camHeading) * back, fy * 0.5 + up, fz - Math.cos(camHeading) * back);
+    if (snapCamera || frameDt > 0.09 || camPos.lengthSq() === 0) camPos.copy(tmp); else camPos.lerp(tmp, Math.min(1, camDt * 8));
     snapCamera = false;
     camera.position.copy(camPos);
-    camLook.set(x + Math.sin(camHeading) * 8, y * 0.5 + 1.2, z + Math.cos(camHeading) * 8);
+    camLook.set(fx + Math.sin(camHeading) * 8, fy * 0.5 + 1.2, fz + Math.cos(camHeading) * 8);
     camera.lookAt(camLook);
     const targetFov = 62 + speedT * 16 + boost * 10;
     fov += (targetFov - fov) * Math.min(1, simDt * 6);
@@ -352,17 +546,21 @@ export async function startGame(root: HTMLElement, opts: GameOptions = { trackId
       sparks.update(frameDt);
       lines.update(frameDt, boost);
     }
-    world.update(now / 1000, carMesh.group.position, camera);
+    focus.set(fx, fy, fz);
+    world.update(now / 1000, focus, camera);
+    remoteView?.update(frameDt, camera);
 
     // ghost replay (hidden before the clock starts, after finishing, or when toggled off)
     const gf = ghost && ghostOn && !finished && timeMs > 0 ? sampleGhost(ghost, elapsedMs) : null;
     ghostVisible = gf !== null;
     ghostCar.update(gf);
 
+    if (online) rank = onlineRanking(roomState);
     hud.update({
       speedKmh: car.speedKmh, driftTier: car.driftTier, driftTime: car.driftTime, boostLeft: car.boostLeft,
-      timeMs: elapsedMs, ghostDeltaMs: ghost && ghostOn ? deltaMs : null, lap: Math.min(lapsDone + 1, LAPS), laps: LAPS, position: 1, players: 1, bestMs,
-      distanceToNextM: finished ? null : track.forwardDist(lastS, checkpointS[nextCp % N_CP]), seed: track.name,
+      timeMs: elapsedMs, ghostDeltaMs: ghost && ghostOn ? deltaMs : null, lap: Math.min(lapsDone + 1, LAPS), laps: LAPS,
+      position: rank.position, players: rank.players, bestMs,
+      distanceToNextM: finished ? null : track.forwardDist(lastS, checkpointS[nextCp % N_CP]), seed: online ? online.conn.code : track.name,
     });
 
     post.render();
@@ -388,6 +586,7 @@ export async function startGame(root: HTMLElement, opts: GameOptions = { trackId
     resume() {
       if (disposed || !paused) return;
       paused = false;
+      raceGo = true;
       input.clear();
       last = performance.now(); // no catch-up burst after the pause
     },
@@ -407,6 +606,8 @@ export async function startGame(root: HTMLElement, opts: GameOptions = { trackId
       if (disposed) return;
       disposed = true;
       cancelAnimationFrame(raf);
+      unsubs.splice(0).forEach((f) => f()); // online: the room is left by the UI, not here
+      remoteView?.dispose();
       removeEventListener('keydown', onKey);
       removeEventListener('resize', resize);
       ro?.disconnect();
@@ -432,10 +633,14 @@ export async function startGame(root: HTMLElement, opts: GameOptions = { trackId
   window.__game = {
     get car() { return car; }, restart, scene, track, session,
     setDebugView(v) { debugView = v; },
+    setInputOverride(fn) { inputOverride = fn; },
     get race() {
       return {
         trackId, lengthM: LAP_LEN, lap: Math.min(lapsDone + 1, LAPS), laps: LAPS, nextCp, nCheckpoints: N_CP, finished, paused, lapTimes, bestMs, timeMs, s: lastS, lateral,
         ghost: { available: ghost !== null, on: ghostOn, totalMs: ghost?.totalMs ?? null, deltaMs, visible: ghostVisible },
+        online: online ? {
+          code: online.conn.code, position: rank.position, players: rank.players, remotes: remoteView?.ids ?? [], spectating, respawns,
+        } : null,
       };
     },
   };
@@ -449,4 +654,55 @@ export async function startGame(root: HTMLElement, opts: GameOptions = { trackId
 
   raf = requestAnimationFrame(frame);
   return session;
+}
+
+/** Resolve when the room state satisfies `pred` (checked immediately and on every patch). */
+function waitForState(conn: RaceConnection, pred: (s: RaceView) => boolean): Promise<RaceView> {
+  return new Promise((resolve) => {
+    let done = false;
+    let off: () => void = () => {};
+    off = conn.onState((s) => {
+      if (done || !pred(s)) return;
+      done = true;
+      queueMicrotask(() => off());
+      resolve(s);
+    });
+  });
+}
+
+if (typeof window !== 'undefined') {
+  window.__debugOnline = async (mode, code, o = {}) => {
+    const root = document.getElementById('app') ?? document.body;
+    const net = connect(o.url);
+    const name = o.name ?? (mode === 'create' ? 'Host' : 'Guest');
+    if (mode === 'join' && !code) throw new Error('join needs a room code');
+    const conn = mode === 'create' ? await net.createRoom(name) : await net.joinByCode(code!, name);
+    await waitForState(conn, () => true);
+    const dbg: DebugOnline = { conn, code: conn.code, selfId: conn.sessionId, session: null, results: null, laps: [], error: null };
+    window.__online = dbg;
+    conn.onResults((r) => { dbg.results = r; });
+    conn.onLap((m) => { dbg.laps.push({ id: m.id, lap: m.lap, lapMs: m.lapMs }); });
+    if (mode === 'create' && o.trackId) {
+      conn.hostSetTrack(o.trackId, o.laps ?? 1);
+      await waitForState(conn, (s) => s.trackId === o.trackId && (o.laps === undefined || s.laps === o.laps));
+    }
+    void (async () => {
+      try {
+        const st = await waitForState(conn, (s) => (s.phase === 'countdown' || s.phase === 'racing') && s.raceStartedAt > 0);
+        const menu = document.querySelector<HTMLElement>('.menu');
+        if (menu) menu.style.display = 'none';
+        current?.session.dispose();
+        root.replaceChildren();
+        const session = await startGame(root, { trackId: st.trackId, online: { conn, selfId: conn.sessionId } });
+        dbg.session = session;
+        const go = () => {
+          if (session !== dbg.session) return;
+          if (conn.raceTimeMs() >= 0) session.resume(); else setTimeout(go, Math.min(50, Math.max(1, -conn.raceTimeMs())));
+        };
+        go();
+      } catch (e) { dbg.error = String(e); }
+    })();
+    conn.setReady(true);
+    return { code: conn.code, selfId: conn.sessionId };
+  };
 }

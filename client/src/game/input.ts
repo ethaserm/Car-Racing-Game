@@ -4,12 +4,15 @@ export class KeyInput {
   private down = new Set<string>();
   private jumpQueued = false;
   restartQueued = false;
+  /** T: put the car back on the track (online respawn). */
+  respawnQueued = false;
 
   private onDown = (e: KeyboardEvent) => {
     if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
     if (!e.repeat) {
       if (e.code === 'Space') this.jumpQueued = true;
       if (e.code === 'KeyR') this.restartQueued = true;
+      if (e.code === 'KeyT') this.respawnQueued = true;
     }
     this.down.add(e.code);
   };
@@ -23,7 +26,7 @@ export class KeyInput {
   }
 
   /** Forget held keys and queued presses (used when pausing / restarting). */
-  clear() { this.down.clear(); this.jumpQueued = false; this.restartQueued = false; }
+  clear() { this.down.clear(); this.jumpQueued = false; this.restartQueued = false; this.respawnQueued = false; }
 
   dispose() {
     removeEventListener('keydown', this.onDown);

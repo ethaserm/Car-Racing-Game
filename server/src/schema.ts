@@ -1,5 +1,5 @@
 import { MapSchema, Schema, type } from '@colyseus/schema';
-import type { Phase, Twist } from '../../client/src/net/protocol';
+import type { Phase, Twist } from '@racer/shared';
 
 export class PlayerState extends Schema {
   @type('string') id = '';

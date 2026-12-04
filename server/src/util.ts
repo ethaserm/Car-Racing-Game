@@ -1,5 +1,5 @@
-import { MAX_JUMP_M_PER_50MS, MAX_SPEED_CHECK_KMH, NAME_MAX, PALETTE } from '../../client/src/net/protocol';
-import type { StateMsg } from '../../client/src/net/protocol';
+import { MAX_JUMP_M_PER_50MS, MAX_SPEED_CHECK_KMH, NAME_MAX, PALETTE } from '@racer/shared';
+import type { RespawnMsg, StateMsg } from '@racer/shared';
 
 // ---------- room codes ----------
 const LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ'; // no I/O to avoid confusion with 1/0
@@ -74,6 +74,7 @@ export class RateLimiter {
 export const RATE_LIMITS: Record<string, BucketSpec> = {
   state: { capacity: 10, perSec: 25 },      // 20 Hz nominal + jitter slack
   checkpoint: { capacity: 6, perSec: 5 },
+  respawn: { capacity: 5, perSec: 1 },      // the 3 s respawn cooldown is enforced by the room (with a reply)
   ping: { capacity: 5, perSec: 2 },
   setName: { capacity: 4, perSec: 1 },
   setColor: { capacity: 4, perSec: 1 },
@@ -98,6 +99,15 @@ export function parseStateMsg(m: unknown): StateMsg | null {
     seq: s.seq, t: s.t, x: s.x, y: s.y, z: s.z, heading: s.heading, vx: s.vx, vz: s.vz,
     speedKmh: s.speedKmh, driftTier: Math.max(0, Math.min(3, Math.round(s.driftTier))),
   };
+}
+
+/** Validate a 'respawn' message: finite x/y/z/heading within the world bounds. */
+export function parseRespawnMsg(m: unknown): RespawnMsg | null {
+  if (!m || typeof m !== 'object') return null;
+  const o = m as Record<string, unknown>;
+  if (!finite(o.x) || !finite(o.y) || !finite(o.z) || !finite(o.heading)) return null;
+  if (Math.abs(o.x) > 1e5 || Math.abs(o.y) > 1e4 || Math.abs(o.z) > 1e5) return null;
+  return { x: o.x, y: o.y, z: o.z, heading: o.heading };
 }
 
 export interface MotionLimits { maxSpeedKmh: number; maxJumpMPer50ms: number }

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { Leaderboard } from '../src/leaderboard';
 import { checkMotion, randomCode, sanitizeName, RateLimiter } from '../src/util';
-import { ROOM_CODE_RE } from '../../client/src/net/protocol';
+import { ROOM_CODE_RE } from '@racer/shared';
 
 const dir = mkdtempSync(join(tmpdir(), 'lb-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));

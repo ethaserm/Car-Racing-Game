@@ -1,6 +1,6 @@
 import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
-import { DEFAULT_PORT } from '../../client/src/net/protocol';
+import { DEFAULT_PORT } from '@racer/shared';
 import { DEFAULT_CORS_ORIGINS, startServer } from './app';
 import { defaultCatalog } from './sharedTracks';
 

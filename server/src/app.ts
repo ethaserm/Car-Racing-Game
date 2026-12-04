@@ -2,7 +2,7 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { Server, matchMaker } from '@colyseus/core';
 import { WebSocketTransport } from '@colyseus/ws-transport';
-import { ROOM_NAME } from '../../client/src/net/protocol';
+import { ROOM_NAME } from '@racer/shared';
 import { DEFAULT_ROOM_CONFIG, makeRaceRoom, type RaceRoomConfig } from './RaceRoom';
 import { Leaderboard, LEADERBOARD_LIMIT } from './leaderboard';
 import { genericCatalog, type TrackCatalog } from './tracks';

@@ -21,6 +21,8 @@ export function sharedCatalog(): TrackCatalog {
         checkpointS: g.checkpointS,
         checkpoints: g.checkpoints.map((p) => ({ x: p.x, z: p.z })),
         gateRadiusM: def.wallHalf + 25,
+        wallHalf: def.wallHalf,
+        project: (x, z) => { const pr = g.project(x, z); return { s: pr.s, lateral: pr.lateral }; },
       };
       cache.set(id, info);
       return info;

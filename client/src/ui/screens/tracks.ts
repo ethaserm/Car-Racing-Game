@@ -4,7 +4,7 @@ import { formatMs, prefs } from './prefs';
 
 const GHOST_ICON = `<svg viewBox="0 0 24 24" width="16" height="16"><path d="M12 2a8 8 0 0 0-8 8v12l3-2 2.5 2 2.5-2 2.5 2 2.5-2 3 2V10a8 8 0 0 0-8-8z" fill="currentColor"/><circle cx="9" cy="10" r="1.6" fill="#7B4DFF"/><circle cx="15" cy="10" r="1.6" fill="#7B4DFF"/></svg>`;
 
-function minimap(t: MenuTrack): HTMLElement {
+export function minimap(t: MenuTrack): HTMLElement {
   const W = 220, H = 130;
   const p = trackPath(t, W, H, 18);
   const [sx, sy] = p.start;

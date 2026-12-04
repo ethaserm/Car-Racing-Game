@@ -1,14 +1,14 @@
 import { Room, type Client, type Delayed } from '@colyseus/core';
 import {
-  COUNTDOWN_MS, FORCE_START_AFTER_MS, MAX_LAPS, MAX_PLAYERS, MIN_LAPS, MIN_PLAYERS, PALETTE,
+  COUNTDOWN_MS, FORCE_START_AFTER_MS, MAX_LAPS, MAX_PLAYERS, MIN_LAPS, MIN_PLAYERS, PALETTE, RESPAWN_COOLDOWN_MS, RESPAWN_MAX_ARC_M,
   type CheckpointMsg, type HostSetTrackMsg, type LapMsg, type ResultsMsg, type RejectedMsg, type ResultEntry,
-} from '../../client/src/net/protocol';
+} from '@racer/shared';
 import { PlayerState, RaceState } from './schema';
 import {
   DEFAULT_MOTION_LIMITS, RATE_LIMITS, RateLimiter, checkMotion, firstFreeColor, isPaletteColor,
-  parseStateMsg, releaseCode, reserveCode, sanitizeName, type MotionLimits, type Pose,
+  parseRespawnMsg, parseStateMsg, releaseCode, reserveCode, sanitizeName, type MotionLimits, type Pose,
 } from './util';
-import { DEFAULT_CHECKPOINT_RULES, minSegmentMs, type CheckpointRules, type TrackCatalog, type TrackInfo } from './tracks';
+import { DEFAULT_CHECKPOINT_RULES, checkRespawn, minSegmentMs, type CheckpointRules, type TrackCatalog, type TrackInfo } from './tracks';
 import type { Leaderboard } from './leaderboard';
 
 export interface RaceRoomConfig {
@@ -26,6 +26,10 @@ export interface RaceRoomConfig {
   motion: MotionLimits;
   /** Consecutive rejected 'state' samples after which the server re-baselines at the client pose (player stays flagged). */
   rebaselineAfter: number;
+  /** Minimum time between two accepted respawns of one player. */
+  respawnCooldownMs: number;
+  /** Max arc distance (m) between a respawn point and the player's last accepted checkpoint. */
+  respawnMaxArcM: number;
   log: boolean;
 }
 
@@ -38,6 +42,8 @@ export const DEFAULT_ROOM_CONFIG: Omit<RaceRoomConfig, 'catalog' | 'leaderboard'
   rules: DEFAULT_CHECKPOINT_RULES,
   motion: DEFAULT_MOTION_LIMITS,
   rebaselineAfter: 20,
+  respawnCooldownMs: RESPAWN_COOLDOWN_MS,
+  respawnMaxArcM: RESPAWN_MAX_ARC_M,
   log: false,
 };
 
@@ -51,6 +57,8 @@ interface Internal {
   /** Race time (ms) of the last validated gate, and of the current lap start. */
   lastCpMs: number;
   lapStartMs: number;
+  /** Server time (Date.now) of the last accepted respawn. */
+  lastRespawnAt: number;
   /** Suspicious activity seen this race: result will not be stored on the leaderboard. */
   flagged: boolean;
   flagReasons: string[];
@@ -142,6 +150,7 @@ export class RaceRoom extends Room<RaceState> {
     });
     on<unknown>('state', (c, m) => this.handleState(c, m));
     on<CheckpointMsg>('checkpoint', (c, m) => this.handleCheckpoint(c, m));
+    on<unknown>('respawn', (c, m) => this.handleRespawn(c, m));
   }
 
   onJoin(client: Client, options: JoinOptions = {}) {
@@ -351,6 +360,39 @@ export class RaceRoom extends Room<RaceState> {
     p.driftTier = s.driftTier;
   }
 
+  /**
+   * A respawn is a teleport the client announces explicitly: accepted once per cooldown while racing, only onto
+   * the track near the last accepted checkpoint. It becomes the new motion baseline (speed 0).
+   */
+  private handleRespawn(client: Client, raw: unknown) {
+    const p = this.player(client); if (!p || p.spectator) return;
+    const i = this.internal.get(client.sessionId)!;
+    const deny = (reason: string) => {
+      const back: RejectedMsg = { kind: 'respawn', reason };
+      if (i.lastPose) Object.assign(back, { x: i.lastPose.x, y: i.lastPose.y, z: i.lastPose.z, heading: i.lastHeading });
+      client.send('rejected', back);
+    };
+    const r = parseRespawnMsg(raw);
+    if (!r) return deny('malformed');
+    if (this.state.phase !== 'racing' || p.finishedMs >= 0) return deny('bad-phase');
+    const now = Date.now();
+    if (now - i.lastRespawnAt < this.cfg.respawnCooldownMs) return deny('too-frequent');
+    const n = this.track.checkpointCount;
+    const lastCp = (p.nextCp - 1 + n) % n;
+    const radius = Math.max(this.cfg.rules.gateRadiusM, this.track.gateRadiusM ?? 0);
+    const why = checkRespawn(this.track, lastCp, r, this.cfg.respawnMaxArcM, radius);
+    if (why) return deny(why);
+    i.lastRespawnAt = now;
+    i.rejectStreak = 0;
+    i.lastPose = { x: r.x, y: r.y, z: r.z };
+    i.lastHeading = r.heading;
+    i.lastPoseAt = now;
+    p.x = r.x; p.y = r.y; p.z = r.z;
+    p.heading = r.heading;
+    p.speedKmh = 0;
+    p.driftTier = 0;
+  }
+
   // ---------------- checkpoints ----------------
 
   private handleCheckpoint(client: Client, m: CheckpointMsg) {
@@ -416,7 +458,7 @@ export class RaceRoom extends Room<RaceState> {
   private freshInternal(joinOrder: number): Internal {
     return {
       joinOrder, lastPose: null, lastHeading: 0, lastPoseAt: 0, lastSeq: -Infinity, rejectStreak: 0,
-      lastCpMs: 0, lapStartMs: 0, flagged: false, flagReasons: [],
+      lastCpMs: 0, lapStartMs: 0, lastRespawnAt: -Infinity, flagged: false, flagReasons: [],
     };
   }
 

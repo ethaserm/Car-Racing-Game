@@ -16,7 +16,11 @@ export function createLoading(a: { onBack(): void }): Screen & { set(name: strin
   };
 }
 
-export type Countdown = { el: HTMLElement; run(onGo: () => void, done: () => void): void; cancel(): void };
+export type Countdown = {
+  el: HTMLElement; run(onGo: () => void, done: () => void): void; cancel(): void;
+  /** Server-synced 3-2-1-GO: `clockMs()` is the race clock (negative before the start). Shows 3/2/1 at -3000/-2000/-1000, GO at 0. */
+  sync(clockMs: () => number, onGo: () => void): void;
+};
 
 /** 3-2-1-GO. Independent of the screen system so "GO" can animate out while the race is live. */
 export function createCountdown(): Countdown {
@@ -32,6 +36,7 @@ export function createCountdown(): Countdown {
     cancel,
     run(onGo, done) {
       cancel();
+      el.classList.remove('is-sync');
       const step = 800;
       const seq: Array<[string, string]> = [['3', 'n3'], ['2', 'n2'], ['1', 'n1'], ['GO!', 'ngo']];
       const gen = ++runId;
@@ -45,6 +50,32 @@ export function createCountdown(): Countdown {
       };
       // Wait for two rendered frames so the first scene frame is on screen before "3".
       requestAnimationFrame(() => requestAnimationFrame(() => next(0)));
+    },
+    sync(clockMs, onGo) {
+      cancel();
+      el.classList.add('is-sync');
+      const gen = runId;
+      let shown = '';
+      let went = false;
+      // Polled every frame against the server clock, so a late join or slow load lands on the right number.
+      const frame = () => {
+        if (gen !== runId) return;
+        const t = clockMs();
+        const step = t >= 0 ? 'go' : t >= -1000 ? '1' : t >= -2000 ? '2' : t >= -3000 ? '3' : '';
+        if (step === 'go' && !went) {
+          went = true;
+          if (t < 1000) show('GO!', 'ngo'); else el.replaceChildren();
+          onGo();
+          timers.push(window.setTimeout(() => { if (gen === runId) el.replaceChildren(); }, 1000));
+          return;
+        }
+        if (step !== shown && step !== 'go') {
+          shown = step;
+          if (step) show(step, `n${step}`); else el.replaceChildren();
+        }
+        timers.push(window.setTimeout(() => requestAnimationFrame(frame), 16));
+      };
+      frame();
     },
   };
 }
