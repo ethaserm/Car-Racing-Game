@@ -4,6 +4,8 @@ import type { CarState, GhostRun } from '@racer/shared';
 import { GhostCar } from './ghostCar';
 import { createHud } from '../ui/hud';
 import { buildWorld } from './world';
+import { loadAssets } from './assets';
+import { createPost, getQuality } from './post';
 import { buildCarMesh } from './carMesh';
 import { Sparks, SpeedLines } from './particles';
 import { KeyInput } from './input';
@@ -37,15 +39,23 @@ const loadGhostOn = (): boolean => { try { return localStorage.getItem(GHOST_ON_
 
 declare global { interface Window { __game?: { readonly car: CarState; restart(): void; readonly scene: THREE.Scene; readonly race: { lap: number; laps: number; nextCp: number; finished: boolean; lapTimes: number[]; bestMs: number | null; timeMs: number; s: number; lateral: number; ghost: { available: boolean; on: boolean; totalMs: number | null; deltaMs: number | null; visible: boolean } } } } }
 
-export function startGame(root: HTMLElement): void {
-  const renderer = new THREE.WebGLRenderer({ antialias: true });
+export async function startGame(root: HTMLElement): Promise<void> {
+  const quality = getQuality();
+  const renderer = new THREE.WebGLRenderer({ antialias: quality === 'low', powerPreference: 'high-performance' });
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.1;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   root.appendChild(renderer.domElement);
 
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(65, 1, 0.1, 1500);
   scene.add(camera);
-  buildWorld(scene);
+  const assets = await loadAssets();
+  const world = buildWorld(scene, assets, { shadowMapSize: quality === 'low' ? 1024 : 2048 });
+  const post = createPost(renderer, scene, camera, quality);
 
   const carMesh = buildCarMesh();
   scene.add(carMesh.group);
@@ -178,6 +188,7 @@ export function startGame(root: HTMLElement): void {
 
   const resize = () => {
     renderer.setSize(root.clientWidth, root.clientHeight, false);
+    post.setSize(root.clientWidth, root.clientHeight);
     camera.aspect = root.clientWidth / root.clientHeight;
     camera.updateProjectionMatrix();
   };
@@ -257,7 +268,7 @@ export function startGame(root: HTMLElement): void {
     carMesh.group.updateMatrixWorld();
     sparks.update(frameDt);
     lines.update(frameDt, boost);
-    (scene.userData.update as (t: number) => void)(now / 1000);
+    world.update(now / 1000, carMesh.group.position, camera);
 
     // ghost replay (hidden before the clock starts, after finishing, or when toggled off)
     const gf = ghost && ghostOn && !finished && timeMs > 0 ? sampleGhost(ghost, elapsedMs) : null;
@@ -271,7 +282,7 @@ export function startGame(root: HTMLElement): void {
       distanceToNextM: finished ? null : forwardDist(lastS, checkpointS[nextCp % N_CHECKPOINTS]), seed: SEED,
     });
 
-    renderer.render(scene, camera);
+    post.render();
   }
   requestAnimationFrame(frame);
 }
