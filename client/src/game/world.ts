@@ -262,7 +262,7 @@ function roadTexture(): THREE.CanvasTexture {
     const x = r() * W, y = r() * Hh, rad = 30 + r() * 90;
     const gr = g.createRadialGradient(x, y, 0, x, y, rad);
     const light = r() < 0.5;
-    gr.addColorStop(0, light ? 'rgba(250,240,210,0.35)' : 'rgba(196,178,135,0.22)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
+    gr.addColorStop(0, light ? 'rgba(250,240,212,0.3)' : 'rgba(205,188,145,0.1)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
     g.fillStyle = gr;
     for (const oy of [-Hh, 0, Hh]) { g.save(); g.translate(0, oy); g.fillRect(x - rad, y - rad, rad * 2, rad * 2); g.restore(); }
   }
@@ -400,6 +400,7 @@ export function buildWorld(scene: THREE.Scene, assets: Assets, opts: { shadows?:
   sun.shadow.mapSize.set(opts.shadowMapSize ?? 2048, opts.shadowMapSize ?? 2048);
   const SH = 55;
   Object.assign(sun.shadow.camera, { left: -SH, right: SH, top: SH, bottom: -SH, near: 1, far: 600 });
+  sun.shadow.camera.updateProjectionMatrix();
   sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.05;
   sun.shadow.radius = 3;
   sun.position.copy(SUN_DIR).multiplyScalar(250);
