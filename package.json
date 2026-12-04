@@ -1,10 +1,15 @@
 {
   "name": "car-racing-game",
   "private": true,
-  "workspaces": ["shared", "client", "server"],
+  "workspaces": [
+    "shared",
+    "client",
+    "server"
+  ],
   "scripts": {
     "dev": "npm run dev -w client",
     "test": "npm run test -w shared",
-    "typecheck": "npm run typecheck -w shared && npm run typecheck -w client"
+    "typecheck": "npm run typecheck -w shared && npm run typecheck -w client",
+    "server": "npm run start -w server"
   }
 }
