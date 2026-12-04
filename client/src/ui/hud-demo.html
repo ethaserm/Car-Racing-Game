@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>HUD demo</title>
+  <style>
+    html, body { margin: 0; height: 100%; }
+    body { background: linear-gradient(#7fd1ff, #bfeaff 55%, #6cc36b 55%); }
+    #stage { position: relative; width: 100vw; height: 100vh; }
+  </style>
+</head>
+<body>
+  <div id="stage"></div>
+  <script type="module">
+    import { createHud } from './hud.ts';
+    const hud = createHud(document.getElementById('stage'));
+    const t0 = performance.now();
+    function frame(now) {
+      const t = (now - t0) / 1000;
+      const phase = (t % 9) / 3; // 0..3 cycles drift tiers
+      hud.update({
+        speedKmh: 120 + 60 * Math.sin(t),
+        driftTier: Math.min(3, Math.floor(phase)),
+        driftTime: phase,
+        boostLeft: Math.sin(t) > 0.8 ? 0.5 : 0,
+        timeMs: now - t0,
+        lap: 1 + Math.floor(t / 20) % 3,
+        laps: 3,
+        position: 1 + Math.floor(t / 7) % 4,
+        players: 4,
+        bestMs: t > 20 ? 61234 : null,
+        distanceToNextM: 400 - ((t * 30) % 400),
+        seed: 'sunny-dunes-42',
+      });
+      requestAnimationFrame(frame);
+    }
+    requestAnimationFrame(frame);
+  </script>
+</body>
+</html>

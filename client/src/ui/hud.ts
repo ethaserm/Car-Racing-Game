@@ -1,0 +1,204 @@
+// @ts-ignore -- CSS side-effect import is resolved by Vite (no ambient types needed)
+import './hud.css';
+
+export type HudState = {
+  speedKmh: number;
+  driftTier: 0 | 1 | 2 | 3;
+  driftTime: number;
+  boostLeft: number;
+  timeMs: number;
+  lap: number;
+  laps: number;
+  position: number;
+  players: number;
+  bestMs: number | null;
+  distanceToNextM: number | null;
+  seed: string;
+};
+
+const TIER_LABELS = [
+  'Hold Shift in a turn',
+  'Tier 1 · Blue',
+  'Tier 2 · Orange',
+  'Tier 3 · Purple, release!',
+] as const;
+
+export function formatTime(ms: number): string {
+  const t = Math.max(0, Math.floor(ms));
+  const m = Math.floor(t / 60000);
+  const s = Math.floor((t % 60000) / 1000);
+  const r = t % 1000;
+  return `${m}:${String(s).padStart(2, '0')}.${String(r).padStart(3, '0')}`;
+}
+
+function el<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  cls: string,
+  text?: string,
+  parent?: HTMLElement,
+): HTMLElementTagNameMap[K] {
+  const e = document.createElement(tag);
+  e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  if (parent) parent.appendChild(e);
+  return e;
+}
+
+function press(key: string, code: string, type: 'keydown' | 'keyup'): void {
+  window.dispatchEvent(new KeyboardEvent(type, { key, code, bubbles: true, cancelable: true }));
+}
+
+export function createHud(root: HTMLElement): { update(s: HudState): void; destroy(): void } {
+  const cleanups: Array<() => void> = [];
+  const hud = el('div', 'hud');
+  hud.setAttribute('aria-label', 'Race HUD');
+
+  // Top bar
+  const top = el('div', 'hud-top', undefined, hud);
+  const left = el('div', 'hud-top-left', undefined, top);
+  const center = el('div', 'hud-top-center', undefined, top);
+  const right = el('div', 'hud-top-right', undefined, top);
+
+  const tap = (b: HTMLButtonElement, key: string, code: string) => {
+    const fn = () => {
+      press(key, code, 'keydown');
+      press(key, code, 'keyup');
+    };
+    b.addEventListener('click', fn);
+    cleanups.push(() => b.removeEventListener('click', fn));
+  };
+
+  const restartBtn = el('button', 'hud-btn', '↻', left);
+  restartBtn.type = 'button';
+  restartBtn.setAttribute('aria-label', 'Restart');
+  tap(restartBtn, 'r', 'KeyR');
+  const pauseBtn = el('button', 'hud-btn', '❚❚', left);
+  pauseBtn.type = 'button';
+  pauseBtn.setAttribute('aria-label', 'Pause');
+  tap(pauseBtn, 'Escape', 'Escape');
+  const seedBtn = el('button', 'hud-btn hud-seed', '', left);
+  seedBtn.type = 'button';
+  seedBtn.title = 'Copy seed';
+  const seedLabel = el('span', 'hud-seed-label', 'Seed', seedBtn);
+  const seedVal = el('span', 'hud-seed-val', '', seedBtn);
+  void seedLabel;
+  const copySeed = () => {
+    void navigator.clipboard?.writeText(seedVal.textContent ?? '').catch(() => undefined);
+  };
+  seedBtn.addEventListener('click', copySeed);
+  cleanups.push(() => seedBtn.removeEventListener('click', copySeed));
+
+  const timer = el('div', 'hud-timer', '0:00.000', center);
+  timer.setAttribute('role', 'timer');
+  const sub = el('div', 'hud-sub', undefined, center);
+  const lapEl = el('span', 'hud-lap', '', sub);
+  const bestEl = el('span', 'hud-best', '', sub);
+  const distEl = el('div', 'hud-chip', '', center);
+
+  const posPill = el('div', 'hud-pill', '', right);
+  posPill.setAttribute('aria-label', 'Position');
+  const posNum = el('span', 'hud-pos-num', '1', posPill);
+  const posOf = el('span', 'hud-pos-of', '/1', posPill);
+
+  // Bottom
+  const bottom = el('div', 'hud-bottom', undefined, hud);
+  const speedWrap = el('div', 'hud-speed', undefined, bottom);
+  const speedNum = el('span', 'hud-speed-num', '0', speedWrap);
+  el('span', 'hud-speed-unit', 'km/h', speedWrap);
+  const panel = el('div', 'hud-drift', undefined, bottom);
+  const driftLabel = el('div', 'hud-drift-label', 'Drift charge', panel);
+  void driftLabel;
+  const segs = el('div', 'hud-segs', undefined, panel);
+  const segEls = [1, 2, 3].map((i) => {
+    const s = el('div', `hud-seg hud-seg-${i}`, undefined, segs);
+    el('div', 'hud-seg-fill', undefined, s);
+    return s;
+  });
+  const tierText = el('div', 'hud-drift-tier', TIER_LABELS[0], panel);
+  tierText.setAttribute('aria-live', 'polite');
+
+  // Touch controls
+  const mq = typeof matchMedia === 'function' ? matchMedia('(pointer: coarse)') : null;
+  if (mq && mq.matches) {
+    const touch = el('div', 'hud-touch', undefined, hud);
+    const mk = (cls: string, label: string, key: string, code: string, parent: HTMLElement) => {
+      const b = el('button', `hud-tbtn ${cls}`, label, parent);
+      b.type = 'button';
+      b.setAttribute('aria-label', label);
+      let down = false;
+      const dn = (e: Event) => {
+        e.preventDefault();
+        if (down) return;
+        down = true;
+        press(key, code, 'keydown');
+      };
+      const up = (e: Event) => {
+        e.preventDefault();
+        if (!down) return;
+        down = false;
+        press(key, code, 'keyup');
+      };
+      b.addEventListener('pointerdown', dn);
+      b.addEventListener('pointerup', up);
+      b.addEventListener('pointercancel', up);
+      b.addEventListener('pointerleave', up);
+      b.addEventListener('contextmenu', (e) => e.preventDefault());
+      cleanups.push(() => {
+        up(new Event('x'));
+        b.removeEventListener('pointerdown', dn);
+        b.removeEventListener('pointerup', up);
+        b.removeEventListener('pointercancel', up);
+        b.removeEventListener('pointerleave', up);
+      });
+    };
+    const lt = el('div', 'hud-touch-left', undefined, touch);
+    mk('hud-tbtn-jump', 'Jump', ' ', 'Space', lt);
+    const steer = el('div', 'hud-touch-steer', undefined, touch);
+    mk('', '◀', 'ArrowLeft', 'ArrowLeft', steer);
+    mk('', '▶', 'ArrowRight', 'ArrowRight', steer);
+    const rt = el('div', 'hud-touch-right', undefined, touch);
+    mk('hud-tbtn-drift', 'Drift', 'Shift', 'ShiftLeft', rt);
+    mk('hud-tbtn-drive', 'Drive', 'ArrowUp', 'ArrowUp', rt);
+  }
+
+  root.appendChild(hud);
+
+  // Cache last values to avoid needless DOM writes.
+  const last: Record<string, string> = {};
+  const set = (k: string, node: HTMLElement, v: string) => {
+    if (last[k] !== v) {
+      last[k] = v;
+      node.textContent = v;
+    }
+  };
+
+  return {
+    update(s: HudState): void {
+      set('time', timer, formatTime(s.timeMs));
+      set('lap', lapEl, `Lap ${s.lap}/${s.laps}`);
+      set('best', bestEl, s.bestMs === null ? 'Best --' : `Best ${formatTime(s.bestMs)}`);
+      if (s.distanceToNextM === null) {
+        distEl.hidden = true;
+      } else {
+        distEl.hidden = false;
+        set('dist', distEl, `${Math.max(0, Math.round(s.distanceToNextM))} m to next`);
+      }
+      set('pos', posNum, String(s.position));
+      set('of', posOf, `/${s.players}`);
+      set('seed', seedVal, s.seed);
+      set('speed', speedNum, String(Math.max(0, Math.round(s.speedKmh))));
+      const tier = s.driftTier;
+      set('tier', tierText, TIER_LABELS[tier]);
+      segEls.forEach((seg, i) => {
+        seg.classList.toggle('on', tier > i);
+      });
+      hud.dataset.tier = String(tier);
+      hud.classList.toggle('boosting', s.boostLeft > 0);
+    },
+    destroy(): void {
+      cleanups.forEach((f) => f());
+      cleanups.length = 0;
+      hud.remove();
+    },
+  };
+}
