@@ -22,10 +22,11 @@ export type Countdown = { el: HTMLElement; run(onGo: () => void, done: () => voi
 export function createCountdown(): Countdown {
   const el = h('div', 'mcount', { 'aria-live': 'assertive', role: 'status' });
   let timers: number[] = [];
+  let runId = 0;
   const show = (txt: string, cls: string) => {
     el.replaceChildren(h('span', `mcount-n ${cls}`, {}, txt));
   };
-  const cancel = () => { timers.forEach(clearTimeout); timers = []; el.replaceChildren(); };
+  const cancel = () => { runId++; timers.forEach(clearTimeout); timers = []; el.replaceChildren(); };
   return {
     el,
     cancel,
@@ -33,11 +34,17 @@ export function createCountdown(): Countdown {
       cancel();
       const step = 800;
       const seq: Array<[string, string]> = [['3', 'n3'], ['2', 'n2'], ['1', 'n1'], ['GO!', 'ngo']];
-      seq.forEach(([t, c], i) => timers.push(window.setTimeout(() => {
-        show(t, c);
+      const gen = ++runId;
+      // Chained timeouts (not pre-scheduled) so a long frame (shader compile) delays the count instead of collapsing it.
+      const next = (i: number) => {
+        if (gen !== runId) return;
+        if (i >= seq.length) { el.replaceChildren(); done(); return; }
+        show(seq[i][0], seq[i][1]);
         if (i === seq.length - 1) onGo();
-      }, i * step)));
-      timers.push(window.setTimeout(() => { el.replaceChildren(); timers = []; done(); }, seq.length * step + 200));
+        timers.push(window.setTimeout(() => next(i + 1), i === seq.length - 1 ? step + 200 : step));
+      };
+      // Wait for two rendered frames so the first scene frame is on screen before "3".
+      requestAnimationFrame(() => requestAnimationFrame(() => next(0)));
     },
   };
 }

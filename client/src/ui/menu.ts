@@ -93,7 +93,11 @@ export function createMenu(root: HTMLElement): void {
         if (session && screen !== 'settings') { openPause(); settingsReturn = 'pause'; }
         else if (!session) settingsReturn = 'title';
         show('settings'); return;
-      case 'pause': if (session) openPause(); return;
+      case 'pause':
+        if (!session) return;
+        if (screen === 'settings') show('pause'); // back from in-race settings (already paused)
+        else openPause();
+        return;
       case 'race': case 'countdown':
         if (!session) void startRace(tracks.selected());
         else if (next === 'countdown') { session.pause(); runCountdown(); }

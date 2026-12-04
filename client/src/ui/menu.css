@@ -10,6 +10,7 @@
   -webkit-tap-highlight-color: transparent;
 }
 .menu *, .menu *::before, .menu *::after { box-sizing: border-box; }
+.menu [hidden] { display: none !important; }
 
 /* ---------- Backdrop ---------- */
 .mbg { position: absolute; inset: 0; opacity: 0; visibility: hidden; transition: opacity .5s ease, visibility 0s linear .5s; overflow: hidden; }
@@ -243,3 +244,8 @@
   .mcount-n { animation: mcount-fade .8s linear both !important; animation-duration: .8s !important; }
   @keyframes mcount-fade { 0%, 85% { opacity: 1; } 100% { opacity: 0; } }
 }
+
+/* Per-session wrapper the menu creates inside #app for startGame(). */
+.game-host { position: absolute; inset: 0; overflow: hidden; }
+.mcount-n.ngo { font-size: clamp(110px, 21vw, 230px); }
+@media (pointer: coarse) { .mtitle .mhint { display: none; } }
