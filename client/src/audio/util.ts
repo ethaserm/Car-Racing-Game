@@ -26,7 +26,6 @@ export function noise(ctx: Ctx, loop = false): AudioBufferSourceNode {
   const s = ctx.createBufferSource();
   s.buffer = noiseBuffer(ctx);
   s.loop = loop;
-  if (!loop) s.loopStart = 0;
   return s;
 }
 
@@ -105,7 +104,7 @@ export function noiseHit(
     freq: number; toFreq?: number; q?: number; sweep?: number;
   },
 ): void {
-  const src = noise(ctx);
+  const src = noise(ctx, true); // looped + explicit duration below, so long tails never run out of buffer
   const f = filter(ctx, o.type ?? 'bandpass', o.freq, o.q ?? 1);
   if (o.toFreq) {
     f.frequency.setValueAtTime(o.freq, o.t);

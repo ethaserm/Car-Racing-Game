@@ -4,6 +4,8 @@ import { formatMs, prefs } from './prefs';
 
 const GHOST_ICON = `<svg viewBox="0 0 24 24" width="16" height="16"><path d="M12 2a8 8 0 0 0-8 8v12l3-2 2.5 2 2.5-2 2.5 2 2.5-2 3 2V10a8 8 0 0 0-8-8z" fill="currentColor"/><circle cx="9" cy="10" r="1.6" fill="#7B4DFF"/><circle cx="15" cy="10" r="1.6" fill="#7B4DFF"/></svg>`;
 
+export const TROPHY_SVG = `<svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M7 3h10v2h3v3a4 4 0 0 1-4 4h-.3A5 5 0 0 1 13 14.9V18h3v3H8v-3h3v-3.1A5 5 0 0 1 8.3 12H8a4 4 0 0 1-4-4V5h3zm0 4H6v1a2 2 0 0 0 1.2 1.8A5 5 0 0 1 7 8.5zm10 0v1.5a5 5 0 0 1-.2 1.3A2 2 0 0 0 18 8V7z" fill="#FFC43D" stroke="#C4911A" stroke-width="1.2" stroke-linejoin="round"/></svg>`;
+
 export function minimap(t: MenuTrack): HTMLElement {
   const W = 220, H = 130;
   const p = trackPath(t, W, H, 18);
@@ -21,7 +23,7 @@ export function minimap(t: MenuTrack): HTMLElement {
   </svg>`, 'mcard-map');
 }
 
-export function createTracks(a: { onBack(): void; onStart(id: string): void; initial: string }): Screen & {
+export function createTracks(a: { onBack(): void; onStart(id: string): void; onLeaderboard?(id: string): void; initial: string }): Screen & {
   selected(): string; select(id: string): void;
 } {
   const el = h('section', 'mscreen mtracks', { 'aria-label': 'Track select' });
@@ -59,8 +61,15 @@ export function createTracks(a: { onBack(): void; onStart(id: string): void; ini
       else if (e.detail >= 2) a.onStart(t.id);
     });
     card.addEventListener('focus', () => select(t.id));
-    grid.append(card);
-    return { t, card, best, ghost };
+    // Trophy -> that track's leaderboard. A sibling of the card (buttons cannot nest), laid over its map corner.
+    const lb = h('button', 'mcard-lb', { type: 'button', 'aria-label': `${t.name} leaderboard`, title: 'Leaderboard' });
+    lb.innerHTML = TROPHY_SVG;
+    lb.addEventListener('click', () => { select(t.id); a.onLeaderboard?.(t.id); });
+    lb.hidden = !a.onLeaderboard;
+    const wrap = h('div', 'mcard-wrap', {}, card, lb);
+    wrap.style.setProperty('--i', String(i + 1));
+    grid.append(wrap);
+    return { t, card, best, ghost, lb };
   });
 
   function select(id: string) {
@@ -70,6 +79,7 @@ export function createTracks(a: { onBack(): void; onStart(id: string): void; ini
       c.card.classList.toggle('is-selected', on);
       c.card.setAttribute('aria-checked', String(on));
       c.card.tabIndex = on ? 0 : -1;
+      c.lb.tabIndex = on ? 0 : -1;
       if (on) startName.textContent = c.t.name;
     }
   }

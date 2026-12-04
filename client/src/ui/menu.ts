@@ -2,6 +2,8 @@
 import './menu.css';
 // @ts-ignore -- CSS side-effect import is resolved by Vite (no ambient types needed)
 import './online.css';
+// @ts-ignore -- CSS side-effect import is resolved by Vite (no ambient types needed)
+import './leaderboard.css';
 import { startGame } from '../game/game';
 import { connect, type RaceConnection, type RaceView, type ResultsMsg } from '../net/net';
 import { createBackground } from './screens/background';
@@ -13,6 +15,7 @@ import { createCountdown, createLoading } from './screens/overlays';
 import { createOnline, type OnlineChoice } from './screens/online';
 import { createLobby, type BoardRow } from './screens/lobby';
 import { createOnlineResults } from './screens/online-results';
+import { createLeaderboard } from './screens/leaderboard';
 import { createToast, fetchLeaderboard, inviteLink, parseRoomHash, serverUrl } from './screens/online-util';
 import { MOCK_RESULTS, MOCK_SELF, MOCK_VIEW } from './screens/online-mock';
 import { MENU_TRACKS } from './screens/tracks-data';
@@ -24,7 +27,7 @@ type GameSession = {
   setQuality(q: 'low' | 'high'): void; setGhostEnabled(on: boolean): void;
 };
 export type ScreenId = 'title' | 'tracks' | 'settings' | 'loading' | 'countdown' | 'race' | 'pause'
-  | 'online' | 'lobby' | 'onlineResults' | 'onlinePause';
+  | 'online' | 'lobby' | 'onlineResults' | 'onlinePause' | 'leaderboard';
 
 declare global {
   interface Window {
@@ -39,8 +42,10 @@ const LAST_TRACK_KEY = 'racer.lastTrack';
 const CONNECT_TIMEOUT_MS = 10_000;
 /** Screens that draw the golden-hour backdrop (i.e. no game canvas visible). */
 const BG_SCREENS: ReadonlySet<ScreenId> = new Set(['title', 'tracks', 'loading', 'online', 'lobby']);
+/** Where Back from the leaderboard goes. */
+type BoardReturn = 'title' | 'tracks' | 'onlineResults' | 'lobby';
 /** Screens where the menu owns the keyboard (keys never reach the game). */
-const MENU_KEY_SCREENS: ReadonlySet<ScreenId> = new Set(['title', 'tracks', 'settings', 'loading', 'pause', 'online', 'lobby', 'onlineResults', 'onlinePause']);
+const MENU_KEY_SCREENS: ReadonlySet<ScreenId> = new Set(['title', 'tracks', 'settings', 'loading', 'pause', 'online', 'lobby', 'onlineResults', 'onlinePause', 'leaderboard']);
 
 export function createMenu(root: HTMLElement): void {
   const layer = document.createElement('div');
@@ -55,6 +60,7 @@ export function createMenu(root: HTMLElement): void {
   let settingsReturn: 'title' | 'pause' | 'onlinePause' = 'title';
   let raceStarted = false; // countdown reached GO at least once for this session
   let loadToken = 0;
+  let boardReturn: BoardReturn = 'title';
 
   // ---- online state ----
   let conn: RaceConnection | null = null;
@@ -76,9 +82,13 @@ export function createMenu(root: HTMLElement): void {
   const title = createTitle({
     onPlay: () => goto('tracks'),
     onOnline: () => goto('online'),
+    onLeaderboards: () => openLeaderboard(tracks.selected(), 'title'),
     onSettings: () => { settingsReturn = 'title'; goto('settings'); },
   });
-  const tracks = createTracks({ initial: lastTrack, onBack: () => goto('title'), onStart: (id) => void startRace(id) });
+  const tracks = createTracks({
+    initial: lastTrack, onBack: () => goto('title'), onStart: (id) => void startRace(id),
+    onLeaderboard: (id) => openLeaderboard(id, 'tracks'),
+  });
   const settings = createSettings({
     onBack: () => goto(settingsReturn),
     onQuality: (q) => session?.setQuality(q),
@@ -115,10 +125,12 @@ export function createMenu(root: HTMLElement): void {
   const results = createOnlineResults({
     onAgain: () => conn?.again(),
     onLeave: () => void leaveRoom(),
+    onLeaderboard: (id) => openLeaderboard(id, 'onlineResults'),
   });
+  const leaderboard = createLeaderboard({ onBack: () => closeLeaderboard() });
 
   const screens: Partial<Record<ScreenId, Screen>> = {
-    title, tracks, settings, pause, loading, online, lobby, onlineResults: results, onlinePause,
+    title, tracks, settings, pause, loading, online, lobby, onlineResults: results, onlinePause, leaderboard,
   };
   for (const s of Object.values(screens)) { s.el.inert = true; layer.appendChild(s.el); }
   layer.appendChild(toast.el);
@@ -127,9 +139,9 @@ export function createMenu(root: HTMLElement): void {
     screen = next;
     layer.dataset.screen = next;
     const overGame = next === 'pause' || next === 'onlinePause' || (next === 'settings' && settingsReturn !== 'title')
-      || (next === 'onlineResults' && !!session);
+      || ((next === 'onlineResults' || next === 'leaderboard') && !!session);
     layer.classList.toggle('menu-bg-on', BG_SCREENS.has(next) || (next === 'settings' && settingsReturn === 'title')
-      || (next === 'onlineResults' && !session));
+      || ((next === 'onlineResults' || next === 'leaderboard') && !session));
     layer.classList.toggle('menu-scrim', overGame);
     for (const [id, s] of Object.entries(screens) as Array<[ScreenId, Screen]>) {
       const on = id === next;
@@ -180,8 +192,28 @@ export function createMenu(root: HTMLElement): void {
       case 'onlineResults':
         if (!conn || !lastResults) { results.render(MOCK_RESULTS, MOCK_SELF); results.setHost(true); }
         show('onlineResults'); return;
+      case 'leaderboard':
+        if (session && !onlineSession) disposeSession();
+        openLeaderboard(view?.trackId ?? tracks.selected(), conn ? (lastResults ? 'onlineResults' : 'lobby') : 'title');
+        return;
       default: console.warn('[ui] unknown screen', next);
     }
+  }
+
+  // =====================================================================
+  // Leaderboards (all-time online times; reachable from title, track cards and online results)
+  // =====================================================================
+  function openLeaderboard(trackId: string, from: BoardReturn): void {
+    boardReturn = from;
+    leaderboard.open(trackId);
+    show('leaderboard');
+  }
+  function closeLeaderboard(): void {
+    let to = boardReturn;
+    if (to === 'onlineResults' && !(conn && lastResults)) to = conn ? 'lobby' : 'title';
+    if (to === 'lobby' && !conn) to = 'title';
+    if (to === 'lobby' && view) lobby.render(view, conn!.sessionId, conn!.serverNow());
+    show(to);
   }
 
   // =====================================================================
@@ -378,7 +410,7 @@ export function createMenu(root: HTMLElement): void {
     if (backToLobby) { lastResults = null; disposeSession(); }
     if (v.phase === 'results') results.setHost(v.hostId === c.sessionId);
     if (screen === 'lobby' || !session) lobby.render(v, c.sessionId, c.serverNow());
-    if (backToLobby) show('lobby');
+    if (backToLobby) { if (screen === 'leaderboard') boardReturn = 'lobby'; else show('lobby'); }
     if (v.trackId !== boardTrack) refreshBoard();
   }
 
@@ -531,6 +563,7 @@ export function createMenu(root: HTMLElement): void {
       else if (screen === 'settings') goto(settingsReturn);
       else if (screen === 'tracks') goto('title');
       else if (screen === 'online' && !online.isBusy()) goto('title');
+      else if (screen === 'leaderboard') closeLeaderboard();
       return;
     }
     const dir = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
@@ -541,16 +574,23 @@ export function createMenu(root: HTMLElement): void {
     const scope = screens[screen]?.el;
     if (!scope) return;
     e.preventDefault();
+    // Leaderboard: Left/Right switch track tabs from anywhere on the screen; Up/Down walk the buttons.
+    if (screen === 'leaderboard' && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) { leaderboard.step(dir); return; }
     // Track cards behave as a radio row: Left/Right walk the cards, Up/Down jump between header, cards and Start.
     let list = focusables(scope);
     if (screen === 'tracks' && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
       const cardSel = scope.querySelector<HTMLElement>('.mcard.is-selected');
-      list = list.filter((x) => !x.classList.contains('mcard') || x === cardSel);
+      const lbSel = cardSel?.parentElement?.querySelector<HTMLElement>('.mcard-lb') ?? null;
+      list = list.filter((x) => (!x.classList.contains('mcard') || x === cardSel) && (!x.classList.contains('mcard-lb') || x === lbSel));
       if (active?.classList.contains('mcard')) {
         const i = list.indexOf(cardSel!);
         list[(i + dir + list.length) % list.length]?.focus();
         return;
       }
+    }
+    if (screen === 'tracks' && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+      list = list.filter((x) => !x.classList.contains('mcard-lb')); // Left/Right walk the cards, not their trophies
+      if (active?.classList.contains('mcard-lb')) { (active.parentElement?.querySelector<HTMLElement>('.mcard') ?? list[0])?.focus(); return; }
     }
     if (screen === 'online' && active?.classList.contains('mswatch') && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
       const sw = Array.from(scope.querySelectorAll<HTMLButtonElement>('.mswatch'));

@@ -5,7 +5,7 @@ import { MENU_TRACKS } from './tracks-data';
 import { dot, ordinal } from './online-util';
 
 /** Online results: podium for the top three, a full finish table, Race again (host) / Leave room. */
-export function createOnlineResults(a: { onAgain(): void; onLeave(): void }): Screen & {
+export function createOnlineResults(a: { onAgain(): void; onLeave(): void; onLeaderboard?(trackId: string): void }): Screen & {
   render(m: ResultsMsg, selfId: string): void;
   setHost(isHost: boolean): void;
 } {
@@ -16,8 +16,11 @@ export function createOnlineResults(a: { onAgain(): void; onLeave(): void }): Sc
   const table = h('ol', 'mres', { 'aria-labelledby': 'monres-t' });
   const again = btn('Race again', 'mbtn-primary', () => a.onAgain(), 0);
   const leave = btn('Leave room', 'mbtn-ghosty', () => a.onLeave(), 1);
+  let trackId = '';
+  const board = btn('See leaderboard', 'mbtn-sm mbtn-ghosty monres-board', () => { if (trackId) a.onLeaderboard?.(trackId); }, 2);
+  board.hidden = !a.onLeaderboard;
   const card = h('div', 'mpanel monres-card', { role: 'dialog', 'aria-labelledby': 'monres-t' },
-    title, sub, podium, table, h('div', 'monres-actions', {}, again, leave));
+    title, sub, podium, table, h('div', 'monres-actions', {}, again, leave), h('div', 'monres-more', {}, board));
   el.append(card);
 
   const time = (r: ResultEntry) => (r.place > 0 && r.finishedMs >= 0 ? formatMs(r.finishedMs) : 'DNF');
@@ -33,6 +36,7 @@ export function createOnlineResults(a: { onAgain(): void; onLeave(): void }): Sc
     onShow() { (again.disabled ? leave : again).focus({ preventScroll: true }); },
     setHost,
     render(m, selfId) {
+      trackId = m.trackId;
       const t = MENU_TRACKS.find((x) => x.id === m.trackId);
       const mine = m.results.find((r) => r.id === selfId);
       title.textContent = mine && mine.place > 0 ? `You finished ${ordinal(mine.place)}!` : mine ? 'Did not finish' : 'Race results';
