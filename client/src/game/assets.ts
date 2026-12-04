@@ -32,7 +32,8 @@ const EXPECTED_H: Record<PropName, number> = {
 // ---------------------------------------------------------------- procedural fallbacks
 
 const VC = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
-const VC_CLOUD = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, emissive: new THREE.Color('#FFE6CC'), emissiveIntensity: 0.45 });
+const GLB_VC = new THREE.MeshLambertMaterial({ vertexColors: true });
+const VC_CLOUD =new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, emissive: new THREE.Color('#FFE6CC'), emissiveIntensity: 0.45 });
 
 type Col = THREE.ColorRepresentation | ((centroid: THREE.Vector3, normal: THREE.Vector3) => THREE.Color);
 
@@ -279,6 +280,35 @@ function toTemplate(name: PropName, root: THREE.Object3D, fromGlb: boolean): Pro
     list.push(g); byMat.set(mesh.material, list);
   });
   const parts: PropPart[] = [];
+  if (fromGlb) {
+    // Bake plain-colour materials into vertex colours so the whole prop is one draw call.
+    const baked: THREE.BufferGeometry[] = [];
+    for (const [material, geos] of [...byMat]) {
+      const m = material as THREE.MeshStandardMaterial;
+      const plain = !m.map && !m.transparent && m.opacity >= 1 && (!m.emissive || m.emissive.getHex() === 0) && m.color;
+      if (!plain) continue;
+      for (const src of geos) {
+        const g = new THREE.BufferGeometry();
+        g.setAttribute('position', src.attributes.position);
+        if (src.attributes.normal) g.setAttribute('normal', src.attributes.normal);
+        if (src.index) g.setIndex(src.index);
+        const flat = g.index ? g.toNonIndexed() : g;
+        if (!flat.attributes.normal) flat.computeVertexNormals();
+        const n = flat.attributes.position.count, col = new Float32Array(n * 3);
+        const vc = src.attributes.color as THREE.BufferAttribute | undefined;
+        for (let i = 0; i < n; i++) {
+          col[i * 3] = m.color.r * (vc && !src.index ? vc.getX(i) : 1);
+          col[i * 3 + 1] = m.color.g * (vc && !src.index ? vc.getY(i) : 1);
+          col[i * 3 + 2] = m.color.b * (vc && !src.index ? vc.getZ(i) : 1);
+        }
+        flat.setAttribute('color', new THREE.BufferAttribute(col, 3));
+        baked.push(flat);
+      }
+      byMat.delete(material);
+    }
+    const merged = baked.length ? mergeGeometries(baked) : null;
+    if (merged) parts.push({ geometry: merged, material: GLB_VC });
+  }
   for (const [material, geos] of byMat) {
     let merged: THREE.BufferGeometry | null = null;
     if (geos.length > 1) {

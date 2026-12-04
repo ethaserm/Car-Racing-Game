@@ -12,6 +12,7 @@ export const PALETTE = {
 const SUN_DIR = new THREE.Vector3(0.74, 0.48, 0.5).normalize();
 const BARRIER_OFFSET = WALL_HALF + 1.0; // car centre is clamped at WALL_HALF; +~half car width so the body kisses the barrier
 const KERB_OFFSET = ROAD_WIDTH / 2 + 0.5;
+const SMALL_RANGE = 170; // m, draw distance for grass/flower tiles (tile centre to camera)
 
 // ============================================================================ helpers
 const C = (c: THREE.ColorRepresentation) => new THREE.Color(c);
@@ -258,11 +259,11 @@ function roadTexture(): THREE.CanvasTexture {
   const px = (l: number) => ((l + ROAD_WIDTH / 2) / ROAD_WIDTH) * W, py = (s: number) => (s / LEN) * Hh;
   g.fillStyle = PALETTE.road; g.fillRect(0, 0, W, Hh);
   // large soft blotches
-  for (let i = 0; i < 70; i++) {
+  for (let i = 0; i < 40; i++) {
     const x = r() * W, y = r() * Hh, rad = 30 + r() * 90;
     const gr = g.createRadialGradient(x, y, 0, x, y, rad);
     const light = r() < 0.5;
-    gr.addColorStop(0, light ? 'rgba(250,240,212,0.3)' : 'rgba(205,188,145,0.1)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
+    gr.addColorStop(0, light ? 'rgba(250,240,212,0.22)' : 'rgba(205,188,145,0.06)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
     g.fillStyle = gr;
     for (const oy of [-Hh, 0, Hh]) { g.save(); g.translate(0, oy); g.fillRect(x - rad, y - rad, rad * 2, rad * 2); g.restore(); }
   }
@@ -454,6 +455,12 @@ export function buildWorld(scene: THREE.Scene, assets: Assets, opts: { shadows?:
     return true;
   };
   const claim = (x: number, z: number, r: number) => { const k = `${Math.floor(x / OC)},${Math.floor(z / OC)}`; const l = occ.get(k) ?? []; l.push({ x, z, r }); occ.set(k, l); };
+  /** Lowest ground under a footprint, so props on slopes never hang over the downhill side. */
+  const seatAt = (x: number, z: number, r: number) => {
+    let y = groundAt(x, z);
+    for (let k = 0; k < 8; k++) y = Math.min(y, groundAt(x + Math.cos(k * 0.785) * r, z + Math.sin(k * 0.785) * r));
+    return y;
+  };
   const slopeAt = (x: number, z: number) => Math.max(Math.abs(groundAt(x + 1.5, z) - groundAt(x - 1.5, z)), Math.abs(groundAt(x, z + 1.5) - groundAt(x, z - 1.5))) / 3;
   const nearTrack = (minOff: number, spread: number) => {
     const p = trackAt(rand() * ROAD_LENGTH), side = rand() < 0.5 ? -1 : 1;
@@ -491,10 +498,10 @@ export function buildWorld(scene: THREE.Scene, assets: Assets, opts: { shadows?:
 
   // trees, bushes
   const treeCounts: Partial<Record<PropName, number>> = {};
-  const want = { tree: 820, bush: 340 };
+  const want = { tree: 1250, bush: 380 };
   let trees = 0, bushes = 0;
-  for (let tries = 0; tries < 40000 && (trees < want.tree || bushes < want.bush); tries++) {
-    const pt = rand() < 0.6 ? nearTrack(WALL_HALF + 5, 38) : inDisk(720);
+  for (let tries = 0; tries < 60000 && (trees < want.tree || bushes < want.bush); tries++) {
+    const pt = rand() < 0.5 ? nearTrack(WALL_HALF + 5, 38) : inDisk(720);
     const { x, z } = pt;
     const d = trackDist(x, z);
     if (d < WALL_HALF + 5) continue;
@@ -532,7 +539,7 @@ export function buildWorld(scene: THREE.Scene, assets: Assets, opts: { shadows?:
   // rocks: scattered small near the track, large in the hills
   for (let i = 0, n = 0; i < 4000 && n < 260; i++) {
     const big = rand() < 0.4;
-    const { x, z } = big ? inDisk(800) : nearTrack(WALL_HALF + 3.5, 30);
+    const { x, z } = big ? inDisk(380) : nearTrack(WALL_HALF + 3.5, 30);
     const d = trackDist(x, z);
     if (d < WALL_HALF + 3.5 || x - shoreX(z) > -2) continue;
     const s = big ? 2 + rand() * 4 : 0.5 + rand() * 1.1;
@@ -540,7 +547,7 @@ export function buildWorld(scene: THREE.Scene, assets: Assets, opts: { shadows?:
     if (!free(x, z, s * 0.9)) continue;
     claim(x, z, s * 0.9); n++;
     const name: PropName = (['rock_a', 'rock_b', 'rock_c'] as const)[Math.floor(rand() * 3)];
-    push(name, mat4(x, groundAt(x, z) - 0.15 * s, z, rand() * 6.28, s, s * (0.7 + rand() * 0.5), s));
+    push(name, mat4(x, seatAt(x, z, 0.8 * s) - 0.15 * s, z, rand() * 6.28, s, s * (0.7 + rand() * 0.5), s));
   }
   // cliffs on the hills and ridges, away from the sea
   for (let i = 0, n = 0; i < 6000 && n < 45; i++) {
@@ -552,11 +559,11 @@ export function buildWorld(scene: THREE.Scene, assets: Assets, opts: { shadows?:
     const s = 2.5 + rand() * 3;
     if (!free(x, z, 5 * s)) continue;
     claim(x, z, 5 * s); n++;
-    push('cliff_a', mat4(x, y - 1.2 * s, z, rand() * 6.28, s, s * (0.8 + rand() * 0.6), s));
+    push('cliff_a', mat4(x, seatAt(x, z, 4 * s) - 0.6 * s, z, rand() * 6.28, s, s * (0.8 + rand() * 0.6), s));
   }
 
   // grass tufts + flowers (small, no shadows, tiled for culling)
-  for (let i = 0, n = 0; i < 30000 && n < 7000; i++) {
+  for (let i = 0, n = 0; i < 30000 && n < 5200; i++) {
     const { x, z } = rand() < 0.75 ? nearTrack(BARRIER_OFFSET + 1, 16) : inDisk(420);
     const d = trackDist(x, z);
     if (d < BARRIER_OFFSET + 0.8 || x - shoreX(z) > -24 || inVillage(x, z, -10)) continue;
@@ -566,7 +573,7 @@ export function buildWorld(scene: THREE.Scene, assets: Assets, opts: { shadows?:
     const s = 0.8 + rand() * 1.0;
     push(rand() < 0.55 ? 'grass_a' : 'grass_b', mat4(x, groundAt(x, z) - 0.03, z, rand() * 6.28, s * 1.3, s, s * 1.3));
   }
-  for (let c = 0; c < 170; c++) {
+  for (let c = 0; c < 130; c++) {
     const { x: fx, z: fz } = rand() < 0.7 ? nearTrack(BARRIER_OFFSET + 3, 22) : inDisk(380);
     const cnt = 8 + Math.floor(rand() * 14);
     for (let k = 0; k < cnt; k++) {
@@ -588,8 +595,26 @@ export function buildWorld(scene: THREE.Scene, assets: Assets, opts: { shadows?:
     }
   }
 
+  // Small props: fine tiles, no shadows, hidden beyond SMALL_RANGE (they vanish into fog/sub-pixel anyway).
+  // Big props: near the track they cast shadows (fine tiles so the shadow pass only draws tiles around the car);
+  // far away they skip the shadow pass entirely and use coarse tiles to keep draw calls low.
   const SMALL = new Set<PropName>(['grass_a', 'grass_b', 'flowers_a']);
-  for (const [name, mats] of lists) instance(root, assets.prop(name), mats, { cast: !SMALL.has(name), receive: true, tile: SMALL.has(name) ? 120 : 260 });
+  const smallTiles: { mesh: THREE.InstancedMesh; c: THREE.Vector3 }[] = [];
+  const pv = new THREE.Vector3();
+  for (const [name, mats] of lists) {
+    const tpl = assets.prop(name);
+    if (SMALL.has(name)) {
+      for (const mesh of instance(root, tpl, mats, { cast: false, receive: true, tile: 64 })) {
+        mesh.computeBoundingSphere();
+        smallTiles.push({ mesh, c: mesh.boundingSphere!.center.clone() });
+      }
+      continue;
+    }
+    const near: THREE.Matrix4[] = [], far: THREE.Matrix4[] = [];
+    for (const m of mats) { pv.setFromMatrixPosition(m); (trackDist(pv.x, pv.z) < 75 ? near : far).push(m); }
+    instance(root, tpl, near, { cast: true, receive: true, tile: 110 });
+    instance(root, tpl, far, { cast: false, receive: true, tile: 340 });
+  }
 
   // ---------------------------------------------------------------- clouds + balloons
   const clouds = new THREE.Group(); clouds.name = 'clouds';
@@ -607,7 +632,7 @@ export function buildWorld(scene: THREE.Scene, assets: Assets, opts: { shadows?:
     material: (m) => {
       if (!cloudMat.has(m)) {
         const src = (m as THREE.MeshStandardMaterial).color ?? C('#FFFFFF');
-        cloudMat.set(m, new THREE.MeshLambertMaterial({ color: src.clone().lerp(C('#FFF6EA'), 0.4), emissive: C('#FFD9BE'), emissiveIntensity: 0.55, flatShading: true }));
+        cloudMat.set(m, new THREE.MeshLambertMaterial({ vertexColors: (m as THREE.MeshLambertMaterial).vertexColors, color: src.clone().lerp(C('#FFF6EA'), 0.4), emissive: C('#FFD9BE'), emissiveIntensity: 0.55, flatShading: true }));
       }
       return cloudMat.get(m)!;
     },
@@ -618,9 +643,10 @@ export function buildWorld(scene: THREE.Scene, assets: Assets, opts: { shadows?:
   const br = rng(321);
   for (let i = 0; i < 9; i++) {
     const obj = assets.object(i % 2 ? 'balloon_b' : 'balloon_a');
-    const p = trackAt(br() * ROAD_LENGTH), side = br() < 0.5 ? -1 : 1, off = 35 + br() * 110;
-    const ax = p.x + Math.cos(p.h) * side * off, az = p.z - Math.sin(p.h) * side * off;
+    const ang = (i / 9) * Math.PI * 2 + (br() - 0.5) * 0.5, rad = 90 + br() * 190;
+    const ax = CX + Math.cos(ang) * rad * 1.2, az = CZ + Math.sin(ang) * rad;
     obj.scale.setScalar(0.7 + br() * 0.35);
+    obj.traverse((m) => { m.castShadow = false; }); // high-altitude blobs would smear the road
     balloons.push({ obj, ax, az, y: 32 + br() * 55, r: 10 + br() * 25, w: (0.012 + br() * 0.02) * (br() < 0.5 ? -1 : 1), ph: br() * 6.28 });
     root.add(obj);
   }
@@ -645,6 +671,7 @@ export function buildWorld(scene: THREE.Scene, assets: Assets, opts: { shadows?:
     sun.position.copy(ls).addScaledVector(SUN_DIR, 300);
     sun.target.updateMatrixWorld();
     sea.uniforms.uTime.value = t;
+    for (const st of smallTiles) st.mesh.visible = st.c.distanceToSquared(camera.position) < SMALL_RANGE * SMALL_RANGE;
     cloudDrift += dt;
     clouds.position.set(Math.sin(cloudDrift * 0.012) * 90, 0, Math.cos(cloudDrift * 0.009) * 70);
     for (const b of balloons) {
