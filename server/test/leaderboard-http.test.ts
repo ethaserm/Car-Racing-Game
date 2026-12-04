@@ -70,3 +70,14 @@ describe('GET /leaderboard', () => {
     expect(tracks[2].entries).toHaveLength(1);
   });
 });
+
+describe('GET /rank', () => {
+  it("lists the name's rank on every track it has finished", async () => {
+    const { res, body } = await get(`/rank?name=${encodeURIComponent('Zoë')}`);
+    expect(res.status).toBe(200);
+    expect(body.name).toBe('Zoë');
+    expect(body.ranks).toEqual([expect.objectContaining({ trackId: 'test-track', rank: 58, totalMs: 74_000 })]);
+    expect((await get('/rank?name=Nobody')).body.ranks).toEqual([]);
+    expect((await get('/rank')).res.status).toBe(400);
+  });
+});

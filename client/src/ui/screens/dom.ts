@@ -1,3 +1,5 @@
+import { audio } from '../../audio';
+
 export function h<K extends keyof HTMLElementTagNameMap>(
   tag: K, cls = '', attrs: Record<string, string> = {}, ...kids: Array<Node | string>
 ): HTMLElementTagNameMap[K] {
@@ -13,7 +15,7 @@ export function btn(label: string, cls: string, onClick: (e: MouseEvent) => void
   const b = h('button', `mbtn ${cls}`.trim(), { type: 'button' });
   b.style.setProperty('--i', String(i));
   b.append(h('span', 'mbtn-label', {}, label));
-  b.addEventListener('click', onClick);
+  b.addEventListener('click', (e) => { audio.click(); onClick(e); });
   return b;
 }
 

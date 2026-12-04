@@ -103,6 +103,15 @@ export async function startServer(opts: StartOptions = {}): Promise<RunningServe
       const ids = [...new Set([...(catalog.ids ?? []), ...leaderboard.trackIds()])].filter((id) => catalog.get(id));
       return send(200, { tracks: ids.map((trackId) => ({ trackId, entries: leaderboard.top(trackId, 3) })) });
     }
+    if (url.pathname === '/rank') {
+      // Every track where this name has a finish, with its rank on each.
+      const raw = url.searchParams.get('name');
+      if (!raw || !raw.trim()) return send(400, { error: 'name required' });
+      const name = sanitizeName(raw, '');
+      const ids = [...new Set([...(catalog.ids ?? []), ...leaderboard.trackIds()])].filter((id) => catalog.get(id));
+      const ranks = ids.flatMap((trackId) => { const r = leaderboard.rank(trackId, name); return r ? [{ trackId, ...r }] : []; });
+      return send(200, { name, ranks });
+    }
     const lb = /^\/leaderboard\/([a-z0-9-]{1,32})$/.exec(url.pathname);
     if (lb) {
       const raw = url.searchParams.get('limit');
