@@ -59,7 +59,7 @@ export type ResultsData = { totalMs: number; lapTimes: number[]; bestMs: number 
 
 export function createHud(root: HTMLElement): {
   update(s: HudState): void;
-  showResults(r: ResultsData, onAgain: () => void): void;
+  showResults(r: ResultsData, onAgain: () => void, onExit?: () => void): void;
   hideResults(): void;
   setGhost(g: { available: boolean; on: boolean }): void;
   onGhostToggle(cb: () => void): void;
@@ -202,12 +202,20 @@ export function createHud(root: HTMLElement): {
   el('div', 'hud-results-title', 'Race complete!', card);
   const resTotal = el('div', 'hud-results-total', '', card);
   const resLaps = el('div', 'hud-results-laps', '', card);
-  const againBtn = el('button', 'hud-btn hud-again', 'Race again (R)', card);
+  const resActions = el('div', 'hud-results-actions', undefined, card);
+  const againBtn = el('button', 'hud-btn hud-again', 'Race again (R)', resActions);
   againBtn.type = 'button';
+  const exitBtn = el('button', 'hud-btn hud-exit', 'Track select', resActions);
+  exitBtn.type = 'button';
+  exitBtn.hidden = true;
   let onAgainCb: (() => void) | null = null;
+  let onExitCb: (() => void) | null = null;
   const again = () => onAgainCb?.();
+  const exit = () => onExitCb?.();
   againBtn.addEventListener('click', again);
+  exitBtn.addEventListener('click', exit);
   cleanups.push(() => againBtn.removeEventListener('click', again));
+  cleanups.push(() => exitBtn.removeEventListener('click', exit));
 
   root.appendChild(hud);
 
@@ -253,8 +261,10 @@ export function createHud(root: HTMLElement): {
       hud.dataset.tier = String(tier);
       hud.classList.toggle('boosting', s.boostLeft > 0);
     },
-    showResults(r: ResultsData, onAgain: () => void): void {
+    showResults(r: ResultsData, onAgain: () => void, onExit?: () => void): void {
       onAgainCb = onAgain;
+      onExitCb = onExit ?? null;
+      exitBtn.hidden = !onExit;
       resTotal.textContent = `Total ${formatTime(r.totalMs)}`;
       resLaps.replaceChildren();
       r.lapTimes.forEach((t, i) => {

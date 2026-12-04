@@ -82,6 +82,8 @@
 .hud-results-row { display: flex; justify-content: space-between; gap: 24px; padding: 3px 0; }
 .hud-results-row.best { color: var(--forest); }
 .hud-again { background: var(--jump); color: #fff; box-shadow: 0 5px 0 #A8321F; }
+.hud-results-actions { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
+.hud-exit { background: var(--cream, #FFF6E3); color: #2B2B2B; }
 
 /* Ghost pill (top-left, after seed) and live split delta under the timer */
 .hud-ghost { min-height: 40px; align-self: center; padding: 0 14px; border: 0; border-radius: 10px; background: var(--ghost); color: #fff;

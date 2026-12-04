@@ -197,7 +197,7 @@ export async function startGame(root: HTMLElement, opts: GameOptions = { trackId
     nextCp = 1;
     if (lapsDone >= LAPS) {
       finishRace();
-      hud.showResults({ totalMs: timeMs, lapTimes: [...lapTimes], bestMs: Math.min(...lapTimes) }, restart);
+      hud.showResults({ totalMs: timeMs, lapTimes: [...lapTimes], bestMs: Math.min(...lapTimes) }, restart, opts?.onExit);
     }
   }
 
