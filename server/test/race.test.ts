@@ -242,36 +242,6 @@ describe('race', () => {
     expect(lb.entries.map((e: { name: string }) => e.name)).toEqual(['Hon']);
   });
 
-  it('host can force-start only after the force-start delay; unready players spectate', async () => {
-    const a = track(await netFor(server).createRoom('Host'));
-    const b = track(await netFor(server).joinByCode(a.code, 'Slow'));
-    await waitState(a, (v) => Object.keys(v.players).length === 2);
-
-    const tooEarly = waitMsg(a, 'rejected', (m) => m.reason === 'nobody-ready');
-    a.hostStart();
-    await tooEarly;
-
-    a.setReady(true);
-    const v = await waitState(a, (s) => s.forceStartAt > 0);
-    const early = waitMsg(a, 'rejected', (m) => m.reason === 'force-start-too-early');
-    a.hostStart();
-    await early;
-    expect(v.phase).toBe('lobby');
-
-    await sleep(450);
-    a.hostStart();
-    const s = await waitState(a, (x) => x.phase === 'countdown' || x.phase === 'racing');
-    expect(s.players[b.sessionId].spectator).toBe(true);
-    expect(s.players[a.sessionId].spectator).toBe(false);
-
-    // solo racer finishing ends the race
-    await waitState(a, (x) => x.phase === 'racing');
-    const results = waitMsg(a, 'results');
-    await driveLaps(a, 1, 110);
-    const r = await results;
-    expect(r.results.map((e) => e.name)).toEqual(['Host']);
-  });
-
   it('drops racers who leave mid-race and still ends the race', async () => {
     const a = track(await netFor(server).createRoom('Stay'));
     const b = track(await netFor(server).joinByCode(a.code, 'Quit'));
@@ -283,5 +253,56 @@ describe('race', () => {
     await driveLaps(a, 1, 110);
     const r = await results;
     expect(r.results.map((e) => e.name)).toEqual(['Stay']);
+  });
+});
+
+describe('force start', () => {
+  // Dedicated server with a force-start delay long enough that the "too early" check cannot race the
+  // timer, even under heavy load. All later steps wait on observed state / server replies, not sleeps.
+  const FORCE_MS = 1500;
+  let fs: RunningServer;
+  const conns: RaceConnection[] = [];
+  beforeAll(async () => { fs = await startTestServer({ room: { forceStartAfterMs: FORCE_MS } }); });
+  afterAll(async () => {
+    await Promise.all(conns.map((c) => c.leave().catch(() => {})));
+    await fs.close();
+  });
+
+  it('host can force-start only after the force-start delay; unready players spectate', async () => {
+    const a = await netFor(fs).createRoom('Host');
+    conns.push(a);
+    const b = await netFor(fs).joinByCode(a.code, 'Slow');
+    conns.push(b);
+    await waitState(a, (v) => Object.keys(v.players).length === 2);
+
+    const nobody = waitMsg(a, 'rejected', (m) => m.reason === 'nobody-ready');
+    a.hostStart();
+    await nobody;
+
+    a.setReady(true);
+    const v = await waitState(a, (s) => s.forceStartAt > 0);
+    expect(v.phase).toBe('lobby');
+    // Server and test share the machine clock, so Date.now() is comparable with forceStartAt.
+    expect(Date.now()).toBeLessThan(v.forceStartAt);
+    const early = waitMsg(a, 'rejected', (m) => m.reason === 'force-start-too-early');
+    a.hostStart();
+    await early;
+    expect(a.state!.phase).toBe('lobby');
+
+    // Wait until the server-announced force-start time has passed, then start.
+    const wait = v.forceStartAt - Date.now() + 20;
+    if (wait > 0) await sleep(wait);
+    const started = waitState(a, (x) => x.phase === 'countdown' || x.phase === 'racing', 5000, 'countdown');
+    a.hostStart();
+    const s = await started;
+    expect(s.players[b.sessionId].spectator).toBe(true);
+    expect(s.players[a.sessionId].spectator).toBe(false);
+
+    // solo racer finishing ends the race
+    await waitState(a, (x) => x.phase === 'racing', 5000, 'racing');
+    const results = waitMsg(a, 'results', () => true, 10_000);
+    await driveLaps(a, 1, 120);
+    const r = await results;
+    expect(r.results.map((e) => e.name)).toEqual(['Host']);
   });
 });

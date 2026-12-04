@@ -60,12 +60,24 @@ export function car(x = 0, z = 0, speedKmh = 0) {
   return { x, y: 0, z, heading: 0, vx: 0, vz: speedKmh / 3.6, speedKmh, driftTier: 0 };
 }
 
-/** Drive all gates for `laps` laps with `gapMs` between gates (gates 1..N-1 then 0). */
+/**
+ * Drive all gates for `laps` laps with `gapMs` between gates (gates 1..N-1 then 0). Each gate waits for the
+ * server to confirm it (nextCp advances / finish) before the next gap starts, so network/CPU jitter can never
+ * bunch two gates closer together than `gapMs` on the server and trip the min-segment-time check.
+ */
 export async function driveLaps(conn: RaceConnection, laps: number, gapMs: number, n = TEST_CPS): Promise<void> {
   for (let lap = 0; lap < laps; lap++) {
     for (let k = 1; k <= n; k++) {
       await sleep(gapMs);
-      conn.sendCheckpoint(k % n);
+      const gate = k % n;
+      const doneLaps = lap + (gate === 0 ? 1 : 0);
+      const confirmed = waitState(conn, (s) => {
+        const p = s.players[conn.sessionId];
+        return !!p && (p.finishedMs >= 0 || (p.lap === doneLaps && p.nextCp === (gate + 1) % n));
+      }, 5000, `gate ${gate} lap ${lap}`);
+      const rej = collect(conn, 'rejected');
+      conn.sendCheckpoint(gate);
+      try { await confirmed; } catch (e) { throw new Error(`${(e as Error).message}; rejected=${JSON.stringify(rej.items)}`); } finally { rej.stop(); }
     }
   }
 }

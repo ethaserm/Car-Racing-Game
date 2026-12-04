@@ -22,7 +22,7 @@ interface ThemeCfg {
   shore: number | null;
   shoreWobble: number;
   /** Terrain relief. */
-  rough: number; hillAmp: number; hillD: [number, number]; ridgeAmp: number; ridgeD: [number, number]; ridgePow: number;
+  rough: number; hillAmp: number; hillD: [number, number]; hillCut: number; ridgeAmp: number; ridgeD: [number, number]; ridgePow: number;
   /** Distance beyond the barrier over which terrain blends from flat to full relief. */
   flatten: number;
   trees: number; bushes: number; beachPalms: number; rocks: number; bigRockFrac: number; cliffs: number; cliffMinD: number;
@@ -33,19 +33,19 @@ interface ThemeCfg {
 const THEMES: Record<TrackTheme, ThemeCfg> = {
   coast: {
     shore: 118, shoreWobble: 80,
-    rough: 1, hillAmp: 70, hillD: [70, 380], ridgeAmp: 230, ridgeD: [330, 720], ridgePow: 5, flatten: 30,
+    rough: 1, hillAmp: 70, hillD: [70, 380], hillCut: 0.36, ridgeAmp: 230, ridgeD: [330, 720], ridgePow: 5, flatten: 30,
     trees: 1250, bushes: 380, beachPalms: 90, rocks: 260, bigRockFrac: 0.4, cliffs: 45, cliffMinD: 200,
     grass: 5200, flowerClumps: 130, balloons: 9, fences: 10, clouds: 26, slopeMax: 0.55, forestBase: 0.15,
   },
   harbour: {
     shore: 34, shoreWobble: 10,
-    rough: 0.55, hillAmp: 55, hillD: [120, 420], ridgeAmp: 210, ridgeD: [360, 760], ridgePow: 5, flatten: 30,
+    rough: 0.55, hillAmp: 55, hillD: [120, 420], hillCut: 0.36, ridgeAmp: 210, ridgeD: [360, 760], ridgePow: 5, flatten: 30,
     trees: 650, bushes: 320, beachPalms: 150, rocks: 110, bigRockFrac: 0.3, cliffs: 25, cliffMinD: 240,
     grass: 3600, flowerClumps: 170, balloons: 15, fences: 3, clouds: 26, slopeMax: 0.55, forestBase: 0.15,
   },
   ridge: {
     shore: null, shoreWobble: 0,
-    rough: 1.4, hillAmp: 95, hillD: [22, 170], ridgeAmp: 260, ridgeD: [70, 420], ridgePow: 3, flatten: 12,
+    rough: 1.4, hillAmp: 110, hillD: [16, 110], hillCut: 0.2, ridgeAmp: 300, ridgeD: [35, 230], ridgePow: 2.5, flatten: 12,
     trees: 1900, bushes: 260, beachPalms: 0, rocks: 560, bigRockFrac: 0.45, cliffs: 110, cliffMinD: 45,
     grass: 4200, flowerClumps: 60, balloons: 4, fences: 5, clouds: 30, slopeMax: 0.75, forestBase: 0.3,
   },
@@ -337,7 +337,7 @@ export function buildWorld(scene: THREE.Scene, assets: Assets, track: Track, opt
   const heightAt = (x: number, z: number, d = trackDist(x, z)): number => {
     const e = seaE(x, z);
     let h = (N1.fbm(x * 0.011, z * 0.011, 3) - 0.5) * 2 * (1.2 + 5 * ss(20, 220, d)) * cfg.rough;
-    h += Math.max(0, N2.fbm(x * 0.0045 + 7, z * 0.0045 - 3, 3) - 0.36) * 2.2 * cfg.hillAmp * ss(cfg.hillD[0], cfg.hillD[1], d);
+    h += Math.max(0, N2.fbm(x * 0.0045 + 7, z * 0.0045 - 3, 3) - cfg.hillCut) * 2.2 * cfg.hillAmp * ss(cfg.hillD[0], cfg.hillD[1], d);
     const ridge = 1 - Math.abs(N3.noise(x * 0.0024 + 3, z * 0.0024 + 9) * 2 - 1);
     h += ridge ** cfg.ridgePow * cfg.ridgeAmp * ss(cfg.ridgeD[0], cfg.ridgeD[1], d);
     h = Math.max(h, -0.9);
@@ -750,7 +750,7 @@ export function buildWorld(scene: THREE.Scene, assets: Assets, track: Track, opt
     const sea0 = (z: number) => shoreX(z);
     // lamp/bollard posts along the quay edge
     for (let z = minZ - 60; z < maxZ + 60; z += 7) {
-      const x = sea0(z) - 2.2;
+      const x = sea0(z) - 6;
       if (trackDist(x, z) < WALL_HALF + 3) continue;
       push('post_a', mat4(x, groundAt(x, z) - 0.05, z, 0, 1.3, z % 21 < 7 ? 2.6 : 1.2, 1.3));
     }

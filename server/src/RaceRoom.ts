@@ -236,6 +236,13 @@ export class RaceRoom extends Room<RaceState> {
   private startRace() {
     this.countdownTimer = null;
     if (this.state.phase !== 'countdown') return;
+    // The room clock only advances on ticks, so its timers can fire early relative to Date.now() when the
+    // event loop is busy. Never go green before the announced countdownEndsAt (the race clock origin).
+    const left = this.state.countdownEndsAt - Date.now();
+    if (left > 0) {
+      this.countdownTimer = this.clock.setTimeout(() => this.startRace(), left);
+      return;
+    }
     this.state.phase = 'racing'; // raceStartedAt was fixed to countdownEndsAt so all clients share one clock
     this.capTimer = this.clock.setTimeout(() => this.endRace('time-cap'), this.cfg.maxRaceMs);
     this.log('racing');
