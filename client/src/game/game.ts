@@ -1,14 +1,21 @@
 import * as THREE from 'three';
-import { createCar, stepCar, DT, MAX_SPEED_KMH } from '@racer/shared';
+import { createCar, stepCar, applyWallHit, DT, MAX_SPEED_KMH } from '@racer/shared';
 import type { CarState } from '@racer/shared';
 import { createHud } from '../ui/hud';
 import { buildWorld } from './world';
 import { buildCarMesh } from './carMesh';
 import { Sparks, SpeedLines } from './particles';
 import { KeyInput } from './input';
-import { ROAD_LENGTH, nearestS } from './track';
+import { ROAD_LENGTH, ROAD_WIDTH, WALL_HALF, LAPS, N_CHECKPOINTS, checkpointS, forwardDist, project } from './track';
 
-declare global { interface Window { __game?: { readonly car: CarState; restart(): void; readonly scene: THREE.Scene } } }
+const SEED = 'local';
+const BEST_KEY = `racer.best.${SEED}`;
+const GRASS_CAP_KMH = MAX_SPEED_KMH * 0.6;
+const loadBest = (): number | null => {
+  try { const v = parseFloat(localStorage.getItem(BEST_KEY) ?? ''); return Number.isFinite(v) ? v : null; } catch { return null; }
+};
+
+declare global { interface Window { __game?: { readonly car: CarState; restart(): void; readonly scene: THREE.Scene; readonly race: { lap: number; laps: number; nextCp: number; finished: boolean; lapTimes: number[]; bestMs: number | null; timeMs: number; s: number; lateral: number } } } }
 
 export function startGame(root: HTMLElement): void {
   const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -34,12 +41,77 @@ export function startGame(root: HTMLElement): void {
   let prev = { ...car };
   let timeMs = 0;
   let lastS = 0;
+  let lateral = 0;
   let acc = 0;
-  let bestMs: number | null = null;
+  let bestMs: number | null = loadBest();
   let finished = false;
+  let lapsDone = 0;
+  let nextCp = 1;
+  let lapStartMs = 0;
+  let lapTimes: number[] = [];
 
-  const restart = () => { car = createCar(); prev = { ...car }; timeMs = 0; finished = false; lastS = 0; };
-  window.__game = { get car() { return car; }, restart, scene };
+  const restart = () => {
+    car = createCar(); prev = { ...car }; timeMs = 0; finished = false; lastS = 0; lateral = 0;
+    lapsDone = 0; nextCp = 1; lapStartMs = 0; lapTimes = []; acc = 0;
+    hud.hideResults();
+  };
+  window.__game = {
+    get car() { return car; }, restart, scene,
+    get race() { return { lap: Math.min(lapsDone + 1, LAPS), laps: LAPS, nextCp, finished, lapTimes, bestMs, timeMs, s: lastS, lateral }; },
+  };
+
+  const wrapHalf = (d: number) => ((d + ROAD_LENGTH * 1.5) % ROAD_LENGTH) - ROAD_LENGTH / 2;
+
+  function completeLap() {
+    const t = timeMs - lapStartMs;
+    lapStartMs = timeMs;
+    lapTimes.push(t);
+    lapsDone++;
+    if (bestMs === null || t < bestMs) {
+      bestMs = t;
+      try { localStorage.setItem(BEST_KEY, String(t)); } catch { /* ignore */ }
+    }
+    nextCp = 1;
+    if (lapsDone >= LAPS) {
+      finished = true;
+      hud.showResults({ totalMs: timeMs, lapTimes: [...lapTimes], bestMs: Math.min(...lapTimes) }, restart);
+    }
+  }
+
+  // Walls, grass slowdown and checkpoint progress, applied after each sim step.
+  function constrain() {
+    const pr = project(car.x, car.z);
+    const prevS = lastS;
+    lateral = pr.lateral;
+    const side = Math.sign(pr.lateral) || 1;
+    const excess = Math.abs(pr.lateral) - WALL_HALF;
+    if (excess > 0) {
+      let c = { ...car };
+      c.x -= pr.nx * side * excess; c.z -= pr.nz * side * excess;
+      const into = (c.vx * pr.nx + c.vz * pr.nz) * side; // m/s toward the wall
+      if (into > 0) {
+        c = applyWallHit(c, Math.min(1, (into * 3.6) / 100));
+        const into2 = (c.vx * pr.nx + c.vz * pr.nz) * side;
+        if (into2 > 0) { c.vx -= pr.nx * side * into2; c.vz -= pr.nz * side * into2; }
+        c.speedKmh = Math.hypot(c.vx, c.vz) * 3.6;
+      }
+      car = c;
+      lateral = side * WALL_HALF;
+    }
+    if (Math.abs(lateral) > ROAD_WIDTH / 2 && car.speedKmh > GRASS_CAP_KMH) {
+      const k = Math.max(GRASS_CAP_KMH / car.speedKmh, 1 - 2.5 * DT);
+      car = { ...car, vx: car.vx * k, vz: car.vz * k, speedKmh: car.speedKmh * k };
+    }
+    lastS = pr.s;
+    if (finished) return;
+    // checkpoint gates must be crossed in order; index 0 is the finish line
+    const target = checkpointS[nextCp % N_CHECKPOINTS];
+    const dp = wrapHalf(prevS - target), dc = wrapHalf(lastS - target);
+    if (dp < 0 && dc >= 0 && dc - dp < ROAD_LENGTH / 4) {
+      if (nextCp === 0) completeLap();
+      else nextCp = (nextCp + 1) % N_CHECKPOINTS;
+    }
+  }
 
   const resize = () => {
     renderer.setSize(root.clientWidth, root.clientHeight, false);
@@ -65,10 +137,12 @@ export function startGame(root: HTMLElement): void {
     if (input.restartQueued) { input.restartQueued = false; restart(); }
     acc += frameDt;
     const inp = input.read();
+    if (finished) { inp.throttle = 0; inp.steer = 0; inp.drift = false; inp.jump = false; }
     while (acc >= DT) {
       prev = { ...car };
       car = stepCar(car, inp, DT);
       inp.jump = false;
+      constrain();
       acc -= DT;
       if (!finished) timeMs += DT * 1000;
     }
@@ -121,12 +195,10 @@ export function startGame(root: HTMLElement): void {
     (scene.userData.update as (t: number) => void)(now / 1000);
 
     // progress / HUD
-    lastS = nearestS(car.x, car.z, lastS);
-    if (!finished && lastS >= ROAD_LENGTH - 2) { finished = true; bestMs = bestMs === null ? timeMs : Math.min(bestMs, timeMs); }
     hud.update({
       speedKmh: car.speedKmh, driftTier: car.driftTier, driftTime: car.driftTime, boostLeft: car.boostLeft,
-      timeMs, lap: 1, laps: 1, position: 1, players: 1, bestMs,
-      distanceToNextM: Math.max(0, ROAD_LENGTH - lastS), seed: 'local',
+      timeMs, lap: Math.min(lapsDone + 1, LAPS), laps: LAPS, position: 1, players: 1, bestMs,
+      distanceToNextM: finished ? null : forwardDist(lastS, checkpointS[nextCp % N_CHECKPOINTS]), seed: SEED,
     });
 
     renderer.render(scene, camera);

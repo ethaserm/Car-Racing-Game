@@ -48,7 +48,14 @@ function press(key: string, code: string, type: 'keydown' | 'keyup'): void {
   window.dispatchEvent(new KeyboardEvent(type, { key, code, bubbles: true, cancelable: true }));
 }
 
-export function createHud(root: HTMLElement): { update(s: HudState): void; destroy(): void } {
+export type ResultsData = { totalMs: number; lapTimes: number[]; bestMs: number | null };
+
+export function createHud(root: HTMLElement): {
+  update(s: HudState): void;
+  showResults(r: ResultsData, onAgain: () => void): void;
+  hideResults(): void;
+  destroy(): void;
+} {
   const cleanups: Array<() => void> = [];
   const hud = el('div', 'hud');
   hud.setAttribute('aria-label', 'Race HUD');
@@ -102,7 +109,7 @@ export function createHud(root: HTMLElement): { update(s: HudState): void; destr
 
   // Bottom
   const bottom = el('div', 'hud-bottom', undefined, hud);
-  const speedWrap = el('div', 'hud-speed', undefined, bottom);
+  const speedWrap = el('div', 'hud-speed', undefined, hud);
   const speedNum = el('span', 'hud-speed-num', '0', speedWrap);
   el('span', 'hud-speed-unit', 'km/h', speedWrap);
   const panel = el('div', 'hud-drift', undefined, bottom);
@@ -161,6 +168,20 @@ export function createHud(root: HTMLElement): { update(s: HudState): void; destr
     mk('hud-tbtn-drive', 'Drive', 'ArrowUp', 'ArrowUp', rt);
   }
 
+  // Results overlay
+  const results = el('div', 'hud-results', undefined, hud);
+  results.hidden = true;
+  const card = el('div', 'hud-results-card', undefined, results);
+  el('div', 'hud-results-title', 'Race complete!', card);
+  const resTotal = el('div', 'hud-results-total', '', card);
+  const resLaps = el('div', 'hud-results-laps', '', card);
+  const againBtn = el('button', 'hud-btn hud-again', 'Race again (R)', card);
+  againBtn.type = 'button';
+  let onAgainCb: (() => void) | null = null;
+  const again = () => onAgainCb?.();
+  againBtn.addEventListener('click', again);
+  cleanups.push(() => againBtn.removeEventListener('click', again));
+
   root.appendChild(hud);
 
   // Cache last values to avoid needless DOM writes.
@@ -194,6 +215,20 @@ export function createHud(root: HTMLElement): { update(s: HudState): void; destr
       });
       hud.dataset.tier = String(tier);
       hud.classList.toggle('boosting', s.boostLeft > 0);
+    },
+    showResults(r: ResultsData, onAgain: () => void): void {
+      onAgainCb = onAgain;
+      resTotal.textContent = `Total ${formatTime(r.totalMs)}`;
+      resLaps.replaceChildren();
+      r.lapTimes.forEach((t, i) => {
+        const row = el('div', 'hud-results-row' + (r.bestMs === t ? ' best' : ''), undefined, resLaps);
+        el('span', '', `Lap ${i + 1}`, row);
+        el('span', '', formatTime(t) + (r.bestMs === t ? ' ★' : ''), row);
+      });
+      results.hidden = false;
+    },
+    hideResults(): void {
+      results.hidden = true;
     },
     destroy(): void {
       cleanups.forEach((f) => f());
