@@ -95,3 +95,38 @@
 .hud-delta[hidden] { display: none; }
 .hud-delta.behind { color: #D93A26; }
 .hud-delta.ahead { color: #23895C; }
+
+/* ---- Twist ability slot (bottom right): icon in a cooldown / charge ring ---- */
+.hud-ab { --ab: #B65CFF; position: absolute; right: 18px; bottom: 18px; display: flex; align-items: center; gap: 10px;
+  background: var(--cream); border-radius: 22px; box-shadow: 0 5px 0 var(--cream-shadow); padding: 8px 16px 8px 8px; }
+.hud-ab[hidden] { display: none; }
+.hud-ab-ring { position: relative; width: 64px; height: 64px; flex: 0 0 auto; }
+.hud-ab-ring svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.hud-ab-track { fill: #fff; stroke: rgba(43, 43, 43, .12); stroke-width: 7; }
+.hud-ab-fill { fill: none; stroke: var(--ab); stroke-width: 7; stroke-linecap: round; stroke-dasharray: 0 100; transition: stroke-dasharray .08s linear; }
+.hud-ab-icon { position: absolute; inset: 15px; color: var(--ab); display: flex; align-items: center; justify-content: center; }
+.hud-ab-icon svg { width: 100%; height: 100%; }
+.hud-ab-key { position: absolute; right: -6px; bottom: -4px; min-width: 22px; height: 22px; padding: 0 5px; border-radius: 8px;
+  background: var(--ink); color: #fff; font-family: 'Fredoka', sans-serif; font-weight: 700; font-size: 12px; line-height: 22px; text-align: center;
+  box-shadow: 0 2px 0 rgba(0, 0, 0, .35); }
+.hud-ab-text { display: flex; flex-direction: column; min-width: 92px; }
+.hud-ab-name { font-family: 'Fredoka', sans-serif; font-weight: 600; font-size: 13px; text-transform: uppercase; letter-spacing: .06em; opacity: .65; }
+.hud-ab-label { font-weight: 800; font-size: 16px; font-variant-numeric: tabular-nums; }
+.hud-ab[data-state="ready"] .hud-ab-ring { animation: hud-ab-pop .35s ease-out; }
+.hud-ab[data-state="ready"] .hud-ab-label { color: var(--forest); }
+.hud-ab[data-state="cooldown"] .hud-ab-icon { opacity: .4; }
+.hud-ab[data-state="cooldown"] .hud-ab-fill { opacity: .55; }
+.hud-ab[data-state="active"] { box-shadow: 0 5px 0 var(--cream-shadow), 0 0 0 4px var(--ab); }
+.hud-ab[data-state="active"] .hud-ab-track { fill: var(--ab); }
+.hud-ab[data-state="active"] .hud-ab-icon { color: #fff; }
+.hud-ab.is-locked .hud-ab-ring { animation: hud-ab-lock .6s ease-in-out infinite; }
+.hud-ab.is-spun .hud-ab-label { color: var(--jump); }
+.hud[data-twist="grapple"] .hud-ab:not(.is-locked)[data-state="ready"] .hud-ab-label { color: rgba(43, 43, 43, .55); }
+/* the drift-charge tier panel only matters for the Drift Charge twist */
+.hud[data-twist="grapple"] .hud-drift, .hud[data-twist="ghost-trail"] .hud-drift, .hud[data-twist="paint"] .hud-drift { display: none; }
+@keyframes hud-ab-pop { 0% { transform: scale(.85); } 60% { transform: scale(1.12); } 100% { transform: scale(1); } }
+@keyframes hud-ab-lock { 50% { transform: scale(1.08); } }
+.hud-tbtn-ab { background: var(--orange); color: #fff; box-shadow: 0 5px 0 #c46f00; }
+@media (pointer: coarse) { .hud-ab { bottom: 120px; right: 16px; } }
+@media (max-width: 640px) { .hud-ab-text { display: none; } .hud-ab { padding: 6px; } }
+@media (prefers-reduced-motion: reduce) { .hud-ab-ring { animation: none !important; } .hud-ab-fill { transition: none; } }

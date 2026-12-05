@@ -1,6 +1,7 @@
 import { Room, type Client, type Delayed } from '@colyseus/core';
 import {
   COUNTDOWN_MS, FORCE_START_AFTER_MS, MAX_LAPS, MAX_PLAYERS, MIN_LAPS, MIN_PLAYERS, PALETTE, RESPAWN_COOLDOWN_MS, RESPAWN_MAX_ARC_M,
+  abilityUseAllowed, isTwist, parseTwist, type AbilityEventMsg,
   type CheckpointMsg, type HostSetTrackMsg, type LapMsg, type ResultsMsg, type RejectedMsg, type ResultEntry,
 } from '@racer/shared';
 import { PlayerState, RaceState } from './schema';
@@ -62,9 +63,17 @@ interface Internal {
   /** Suspicious activity seen this race: result will not be stored on the leaderboard. */
   flagged: boolean;
   flagReasons: string[];
+  /** Server time (Date.now) of the last relayed twist activation. */
+  lastAbilityAt: number;
 }
 
-export interface JoinOptions { name?: string; private?: boolean }
+/** `twist` is optional (older clients omit it); unknown values fall back to the default twist. */
+/** Garage car ids are cosmetic: accept any short lowercase slug (clients fall back to the default car for unknown ids). */
+export function sanitizeCar(v: unknown): string {
+  return typeof v === 'string' && /^[a-z0-9-]{1,24}$/.test(v) ? v : '';
+}
+
+export interface JoinOptions { name?: string; private?: boolean; twist?: string }
 
 /** Build a RaceRoom class bound to a config (keeps server config out of client-controlled join options). */
 export function makeRaceRoom(config: RaceRoomConfig) {
@@ -117,13 +126,22 @@ export class RaceRoom extends Room<RaceState> {
       }
       p.color = col;
     });
-    on<{ ready?: unknown }>('setReady', (c, m) => {
+    on<{ ready?: unknown; twist?: unknown; car?: unknown }>('setReady', (c, m) => {
       const p = this.player(c); if (!p) return;
+      if (m?.car !== undefined) p.car = sanitizeCar(m.car); // cosmetic garage car, any phase
       if (this.state.phase !== 'lobby' || p.spectator) return;
+      if (isTwist(m?.twist)) p.twist = m.twist; // optional; unknown values are ignored here (setTwist reports them)
       p.ready = m?.ready !== false;
       this.updateReadyClock();
       this.maybeAutoStart();
     });
+    on<{ twist?: unknown }>('setTwist', (c, m) => {
+      const p = this.player(c); if (!p) return;
+      if (!isTwist(m?.twist)) return this.reject(c, 'command', 'unknown-twist');
+      if (this.state.phase !== 'lobby' && this.state.phase !== 'results') return this.reject(c, 'command', 'bad-phase');
+      p.twist = m.twist;
+    });
+    on<unknown>('ability', (c, m) => this.handleAbility(c, m));
     on<HostSetTrackMsg>('hostSetTrack', (c, m) => {
       if (!this.isHost(c)) return this.reject(c, 'command', 'not-host');
       if (this.state.phase !== 'lobby' && this.state.phase !== 'results') return this.reject(c, 'command', 'bad-phase');
@@ -131,7 +149,8 @@ export class RaceRoom extends Room<RaceState> {
       if (!t) return this.reject(c, 'command', 'unknown-track');
       const laps = Math.round(Number(m?.laps));
       this.applyTrack(t);
-      this.state.laps = Number.isFinite(laps) ? Math.max(MIN_LAPS, Math.min(MAX_LAPS, laps)) : t.defaultLaps;
+      // A-to-B route maps are always a single run from start to finish.
+      this.state.laps = t.kind === 'route' ? 1 : Number.isFinite(laps) ? Math.max(MIN_LAPS, Math.min(MAX_LAPS, laps)) : t.defaultLaps;
     });
     on('hostStart', (c) => {
       if (!this.isHost(c)) return this.reject(c, 'command', 'not-host');
@@ -157,6 +176,7 @@ export class RaceRoom extends Room<RaceState> {
     const p = new PlayerState();
     p.id = client.sessionId;
     p.name = sanitizeName(options?.name);
+    p.twist = parseTwist(options?.twist);
     p.color = firstFreeColor(Array.from(this.state.players.values(), (q) => q.color));
     p.connected = true;
     p.spectator = this.state.phase !== 'lobby';
@@ -393,6 +413,35 @@ export class RaceRoom extends Room<RaceState> {
     p.driftTier = 0;
   }
 
+  // ---------------- twist abilities ----------------
+
+  /**
+   * A racer fired their twist (Grapple / Ghost Trail / Paint). Accepted only while racing, for the twist the player
+   * picked in the lobby, near their last accepted pose, and no faster than the shared ability cooldowns allow; then
+   * relayed to everyone else, whose clients replay the same shared ability code (trail / paint drops). Dropped
+   * silently otherwise (it is cosmetic for the sender, the effects only exist on the other clients).
+   */
+  private handleAbility(client: Client, raw: unknown) {
+    const p = this.player(client); if (!p || p.spectator) return;
+    if (this.state.phase !== 'racing' || p.finishedMs >= 0) return;
+    const m = raw as Record<string, unknown> | null;
+    if (!m || typeof m !== 'object' || m.twist !== p.twist || !isTwist(m.twist)) return;
+    const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : NaN);
+    const x = num(m.x), z = num(m.z), heading = num(m.heading);
+    if (!Number.isFinite(x + z + heading)) return;
+    const i = this.internal.get(client.sessionId)!;
+    const now = Date.now();
+    if (!abilityUseAllowed(p.twist, now - i.lastAbilityAt)) return;
+    if (i.lastPose && Math.hypot(i.lastPose.x - x, i.lastPose.z - z) > 30) return;
+    i.lastAbilityAt = now;
+    const ev: AbilityEventMsg = { id: p.id, twist: p.twist, x, z, heading };
+    if (p.twist === 'grapple' && typeof m.tid === 'string' && m.tid.length <= 40) {
+      const tx = num(m.tx), tz = num(m.tz);
+      if (Number.isFinite(tx + tz)) Object.assign(ev, { tid: m.tid, tx, tz });
+    }
+    this.broadcast('ability', ev, { except: client });
+  }
+
   // ---------------- checkpoints ----------------
 
   private handleCheckpoint(client: Client, m: CheckpointMsg) {
@@ -415,7 +464,9 @@ export class RaceRoom extends Room<RaceState> {
     }
     const gate = this.track.checkpoints?.[index];
     if (gate) {
-      const radius = Math.max(this.cfg.rules.gateRadiusM, this.track.gateRadiusM ?? 0);
+      // route gates are wide: each has its own radius covering its full width (no centreline assumption)
+      const perGate = this.track.gateRadii?.[index];
+      const radius = perGate !== undefined ? perGate : Math.max(this.cfg.rules.gateRadiusM, this.track.gateRadiusM ?? 0);
       if (!i.lastPose || Math.hypot(i.lastPose.x - gate.x, i.lastPose.z - gate.z) > radius) {
         this.flag(i, 'checkpoint-far');
         return this.reject(client, 'checkpoint', 'far-from-gate');
@@ -458,7 +509,7 @@ export class RaceRoom extends Room<RaceState> {
   private freshInternal(joinOrder: number): Internal {
     return {
       joinOrder, lastPose: null, lastHeading: 0, lastPoseAt: 0, lastSeq: -Infinity, rejectStreak: 0,
-      lastCpMs: 0, lapStartMs: 0, lastRespawnAt: -Infinity, flagged: false, flagReasons: [],
+      lastCpMs: 0, lapStartMs: 0, lastRespawnAt: -Infinity, flagged: false, flagReasons: [], lastAbilityAt: -Infinity,
     };
   }
 

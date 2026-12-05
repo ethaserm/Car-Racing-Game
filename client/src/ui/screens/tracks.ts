@@ -1,6 +1,8 @@
 import { btn, h, svg, type Screen } from './dom';
 import { MENU_TRACKS, trackPath, type MenuTrack } from './tracks-data';
 import { formatMs, prefs } from './prefs';
+import { medalTargets } from './modes';
+import { loadMedal, medalTimes, MEDAL_LABEL } from '../../game/modes/medals';
 
 const GHOST_ICON = `<svg viewBox="0 0 24 24" width="16" height="16"><path d="M12 2a8 8 0 0 0-8 8v12l3-2 2.5 2 2.5-2 2.5 2 2.5-2 3 2V10a8 8 0 0 0-8-8z" fill="currentColor"/><circle cx="9" cy="10" r="1.6" fill="#7B4DFF"/><circle cx="15" cy="10" r="1.6" fill="#7B4DFF"/></svg>`;
 
@@ -40,6 +42,7 @@ export function createTracks(a: { onBack(): void; onStart(id: string): void; onL
     const card = h('button', 'mcard', { type: 'button', role: 'radio', 'data-id': t.id });
     card.style.setProperty('--i', String(i + 1));
     const best = h('span', 'mcard-best-val');
+    const medals = h('span', 'mcard-medals');
     const ghost = h('span', 'mchip mchip-ghost');
     ghost.innerHTML = `${GHOST_ICON}<span>Ghost ready</span>`;
     const chips = h('div', 'mcard-chips', {},
@@ -52,6 +55,7 @@ export function createTracks(a: { onBack(): void; onStart(id: string): void; onL
       h('span', 'mcard-name', {}, t.name),
       chips,
       h('span', 'mcard-best', {}, h('span', 'mcard-best-label', {}, 'Your best'), best),
+      medals,
       ghost,
     );
     card.addEventListener('click', (e) => {
@@ -69,7 +73,7 @@ export function createTracks(a: { onBack(): void; onStart(id: string): void; onL
     const wrap = h('div', 'mcard-wrap', {}, card, lb);
     wrap.style.setProperty('--i', String(i + 1));
     grid.append(wrap);
-    return { t, card, best, ghost, lb };
+    return { t, card, best, ghost, lb, medals };
   });
 
   function select(id: string) {
@@ -89,7 +93,10 @@ export function createTracks(a: { onBack(): void; onStart(id: string): void; onL
       c.best.textContent = formatMs(ms);
       c.best.classList.toggle('is-none', ms === null);
       c.ghost.hidden = !prefs.hasGhost(c.t.id);
-      const label = `${c.t.name}, ${c.t.difficulty}, ${c.t.laps} laps, best ${ms === null ? 'none' : formatMs(ms)}${c.ghost.hidden ? '' : ', ghost available'}`;
+      const times = medalTimes(c.t.id);
+      const held = loadMedal(c.t.id).medal;
+      c.medals.replaceChildren(...(times ? [medalTargets(times, held, 'is-compact')] : []));
+      const label = `${c.t.name}, ${c.t.difficulty}, ${c.t.laps} laps, best ${ms === null ? 'none' : formatMs(ms)}${held ? `, ${MEDAL_LABEL[held]} medal` : ''}${c.ghost.hidden ? '' : ', ghost available'}`;
       c.card.setAttribute('aria-label', label);
     }
   }

@@ -1,0 +1,38 @@
+/* Twist loadout screen: reuses the track-select card look (.mcard) with a coloured art panel per twist. */
+.mloadout { justify-content: safe center; overflow-y: auto; padding-top: max(20px, 4vh); }
+.mloadout-wrap { width: min(1120px, 100%); display: flex; flex-direction: column; align-items: center; gap: clamp(14px, 3vh, 26px); }
+.mloadout-head { width: 100%; }
+.mloadout-titles { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.mloadout-sub { margin: 0; font-weight: 800; font-size: 15px; color: #fff; text-shadow: 0 2px 0 rgba(20, 40, 110, .45); }
+.mloadout-cards { width: 100%; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.mtwist { --tw: #B65CFF; }
+.mtwist.is-selected { box-shadow: 0 7px 0 var(--cream-shadow), 0 0 0 4px var(--tw), 0 18px 30px rgba(60, 20, 80, .25); }
+.mtwist.is-selected:focus-visible { box-shadow: 0 7px 0 var(--cream-shadow), 0 0 0 4px var(--tw), 0 0 0 9px #fff, 0 18px 30px rgba(60, 20, 80, .25); }
+.mtwist .mcard-check { background: var(--tw); box-shadow: 0 3px 0 rgba(0, 0, 0, .25); }
+.mtwist-art { position: relative; width: 100%; aspect-ratio: 220 / 120; border-radius: 14px; overflow: hidden; display: grid; place-items: center;
+  background: radial-gradient(110% 90% at 30% 20%, color-mix(in srgb, var(--tw) 55%, #fff) 0%, var(--tw) 60%, color-mix(in srgb, var(--tw) 70%, #000) 100%);
+  box-shadow: inset 0 -5px 0 rgba(0, 0, 0, .12); }
+.mtwist-art::before { content: ''; position: absolute; inset: 0;
+  background: repeating-linear-gradient(-35deg, rgba(255, 255, 255, .12) 0 14px, transparent 14px 34px); }
+.mtwist-icon { position: relative; width: 44%; aspect-ratio: 1; color: #fff; filter: drop-shadow(0 5px 0 rgba(0, 0, 0, .18)); }
+.mtwist-icon svg { width: 100%; height: 100%; display: block; }
+.mtwist-num { position: absolute; top: 8px; left: 10px; width: 26px; height: 26px; border-radius: 9px; background: rgba(255, 255, 255, .9);
+  color: var(--ink); font-family: 'Fredoka', sans-serif; font-weight: 700; font-size: 15px; display: grid; place-items: center; }
+.mtwist.is-selected .mtwist-icon { animation: mtwist-bob 1.4s ease-in-out infinite alternate; }
+@keyframes mtwist-bob { from { transform: translateY(2px) rotate(-4deg); } to { transform: translateY(-4px) rotate(4deg); } }
+.mtwist-blurb { font-weight: 700; font-size: 14px; line-height: 1.3; color: rgba(43, 43, 43, .8); min-height: 3.9em; }
+.mtwist-how { width: 100%; display: flex; gap: 8px; align-items: flex-start; padding-top: 8px; border-top: 2px dashed rgba(43, 43, 43, .12);
+  font-weight: 700; font-size: 12.5px; line-height: 1.3; color: rgba(43, 43, 43, .65); }
+.mtwist-key { flex: 0 0 auto; min-width: 26px; padding: 3px 7px; border-radius: 7px; background: var(--ink); color: #fff; text-align: center;
+  font-family: 'Fredoka', sans-serif; font-weight: 700; font-size: 12px; box-shadow: 0 2px 0 rgba(0, 0, 0, .35); }
+
+/* lobby "Twist: ..." button */
+.mtwist-btn { --tw: #B65CFF; width: 100%; margin-bottom: 10px; justify-content: flex-start; }
+.mtwist-btn-ico { width: 28px; height: 28px; border-radius: 9px; background: var(--tw); color: #fff; display: grid; place-items: center; padding: 4px; flex: 0 0 auto; }
+.mtwist-btn-ico svg { width: 100%; height: 100%; display: block; }
+
+@media (max-width: 960px) { .mloadout-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 720px) {
+  .mloadout-cards { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: min(74vw, 280px); overflow-x: auto; scroll-snap-type: x mandatory; }
+}
+@media (prefers-reduced-motion: reduce) { .mtwist.is-selected .mtwist-icon { animation: none; } }

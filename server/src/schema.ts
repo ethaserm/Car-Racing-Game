@@ -6,6 +6,8 @@ export class PlayerState extends Schema {
   @type('string') name = '';
   @type('string') color = '';
   @type('string') twist: Twist = 'drift-charge';
+  /** Garage car id (cosmetic, '' = default car). */
+  @type('string') car = '';
   @type('boolean') ready = false;
   @type('boolean') connected = true;
   @type('boolean') spectator = false;

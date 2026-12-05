@@ -8,7 +8,7 @@
  *
  * Steps:
  *   1. vite build --base ./ --outDir <outDir>   (run in client/)
- *   2. client/public/models/*.glb -> <outDir>/models.js, which defines window.__GLB
+ *   2. client/public/models/**/*.glb (incl. cars/) -> <outDir>/models.js, which defines window.__GLB
  *      ({ 'models/car.glb': <base64>, ... }) and wraps window.fetch so any request whose
  *      URL ends in one of those paths is answered from memory.
  *   3. inject <script src="./models.js"></script> at the top of <head> in index.html
@@ -58,7 +58,10 @@ if (r.status !== 0) {
 }
 
 // 2. models.js
-const glbs = existsSync(modelsDir) ? readdirSync(modelsDir).filter((f) => f.toLowerCase().endsWith('.glb')).sort() : [];
+// includes sub-folders (models/cars/<id>.glb: garage cars, fetched lazily by the client)
+const glbs = existsSync(modelsDir)
+  ? readdirSync(modelsDir, { recursive: true }).map((f) => String(f).split('\\').join('/')).filter((f) => f.toLowerCase().endsWith('.glb')).sort()
+  : [];
 if (glbs.length === 0) console.warn(`[artifact] no .glb files in ${modelsDir}; models.js will be empty`);
 const entries = glbs.map((f) => {
   const b64 = readFileSync(join(modelsDir, f)).toString('base64');

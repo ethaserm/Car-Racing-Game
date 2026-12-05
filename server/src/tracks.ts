@@ -20,6 +20,21 @@ export interface TrackInfo {
   wallHalf?: number;
   /** Project a world point onto the centreline: arc position s (0..lengthM) and signed lateral offset (m). */
   project?(x: number, z: number): { s: number; lateral: number };
+  /**
+   * 'route' = A-to-B map (one lap; index 0 is the finish gate, the start line is implicit). Routes have no
+   * centreline: validation uses the fields below instead of lengthM / checkpointS / project.
+   */
+  kind?: 'circuit' | 'route';
+  /** Per gate (checkpoint index): shortest possible distance (m) from the previously required gate (or the start). */
+  segmentMinM?: readonly number[];
+  /** Per gate: max distance (m) of the last accepted pose from the gate centre (wide gates get wide radii). */
+  gateRadii?: readonly number[];
+  /** Respawn spot per last-accepted checkpoint index (route index 0 = the start, since the finish ends the race). */
+  respawnPoints?: readonly { x: number; z: number }[];
+  /** Max distance (m) of a respawn from its respawn point. */
+  respawnRadiusM?: number;
+  /** Ground height (m), for the respawn height check on terrain. */
+  groundAt?(x: number, z: number): number;
 }
 
 export interface TrackCatalog {
@@ -46,6 +61,8 @@ export const DEFAULT_CHECKPOINT_RULES: CheckpointRules = {
 
 /** Minimum plausible time (ms) to travel from gate `from` to gate `to` (the next gate in order). */
 export function minSegmentMs(track: TrackInfo, from: number, to: number, rules: CheckpointRules): number {
+  const seg = track.segmentMinM?.[to];
+  if (seg !== undefined) return (seg / (rules.plausibleMaxKmh / 3.6)) * 1000;
   const s = track.checkpointS;
   if (track.lengthM && s && s.length === track.checkpointCount) {
     const L = track.lengthM;
@@ -73,11 +90,20 @@ export function genericCatalog(opts: { defaultTrackId?: string; checkpointCount?
 
 /**
  * Validate a respawn point. `lastCp` is the player's last accepted gate (index 0 = start/finish line).
+ * Route maps (respawnPoints set): within respawnRadiusM of the last gate passed and on the ground.
  * Returns null if acceptable, else a rejection reason. With full geometry the point must lie within wallHalf of
  * the centreline and within `maxArcM` (arc distance) of the gate; with gate centres only it must be within
  * `gateRadiusM` of the gate centre; with no geometry any point is accepted (rate limits still apply).
  */
 export function checkRespawn(track: TrackInfo, lastCp: number, pos: { x: number; y: number; z: number }, maxArcM: number, gateRadiusM: number): string | null {
+  if (track.respawnPoints) {
+    // route map: on the ground, next to the last gate passed (falls / stuck respawn there)
+    const ground = track.groundAt ? track.groundAt(pos.x, pos.z) : 0;
+    if (Math.abs(pos.y - ground) > 3) return 'off-track';
+    const p = track.respawnPoints[lastCp];
+    if (p && Math.hypot(pos.x - p.x, pos.z - p.z) > (track.respawnRadiusM ?? 20)) return 'far-from-checkpoint';
+    return null;
+  }
   if (Math.abs(pos.y) > 3) return 'off-track';
   if (track.project && track.wallHalf !== undefined) {
     const pr = track.project(pos.x, pos.z);

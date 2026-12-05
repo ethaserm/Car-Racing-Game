@@ -19,7 +19,15 @@ import { createLeaderboard } from './screens/leaderboard';
 import { createToast, fetchLeaderboard, inviteLink, parseRoomHash, serverUrl } from './screens/online-util';
 import { MOCK_RESULTS, MOCK_SELF, MOCK_VIEW } from './screens/online-mock';
 import { MENU_TRACKS } from './screens/tracks-data';
+import { createDaily } from './screens/daily';
+import { createGarage, garageCarForOnline, recordOnlineFinish } from './screens/garage';
+import { createTimeTrialMode } from '../game/modes/timeTrial';
+import { createTutorialMode, tutorialDone, TUTORIAL_TRACK_ID } from '../game/modes/tutorial';
+import { createDailyMode } from '../game/modes/daily';
+import type { ModeController } from '../game/modes/types';
 import type { Screen } from './screens/dom';
+import { createLoadout, createTwistButton } from './screens/loadout';
+import { savedTwist } from '../game/abilityFx';
 import { audio } from '../audio';
 
 /** Session contract implemented by game/game.ts startGame(). */
@@ -28,7 +36,7 @@ type GameSession = {
   setQuality(q: 'low' | 'high'): void; setGhostEnabled(on: boolean): void;
 };
 export type ScreenId = 'title' | 'tracks' | 'settings' | 'loading' | 'countdown' | 'race' | 'pause'
-  | 'online' | 'lobby' | 'onlineResults' | 'onlinePause' | 'leaderboard';
+  | 'online' | 'lobby' | 'onlineResults' | 'onlinePause' | 'leaderboard' | 'daily' | 'loadout' | 'garage';
 
 declare global {
   interface Window {
@@ -42,11 +50,11 @@ declare global {
 const LAST_TRACK_KEY = 'racer.lastTrack';
 const CONNECT_TIMEOUT_MS = 10_000;
 /** Screens that draw the golden-hour backdrop (i.e. no game canvas visible). */
-const BG_SCREENS: ReadonlySet<ScreenId> = new Set(['title', 'tracks', 'loading', 'online', 'lobby']);
+const BG_SCREENS: ReadonlySet<ScreenId> = new Set(['title', 'tracks', 'loading', 'online', 'lobby', 'daily', 'loadout', 'garage']);
 /** Where Back from the leaderboard goes. */
 type BoardReturn = 'title' | 'tracks' | 'onlineResults' | 'lobby';
 /** Screens where the menu owns the keyboard (keys never reach the game). */
-const MENU_KEY_SCREENS: ReadonlySet<ScreenId> = new Set(['title', 'tracks', 'settings', 'loading', 'pause', 'online', 'lobby', 'onlineResults', 'onlinePause', 'leaderboard']);
+const MENU_KEY_SCREENS: ReadonlySet<ScreenId> = new Set(['title', 'tracks', 'settings', 'loading', 'pause', 'online', 'lobby', 'onlineResults', 'onlinePause', 'leaderboard', 'daily', 'loadout', 'garage']);
 
 export function createMenu(root: HTMLElement): void {
   const layer = document.createElement('div');
@@ -62,6 +70,7 @@ export function createMenu(root: HTMLElement): void {
   let raceStarted = false; // countdown reached GO at least once for this session
   let loadToken = 0;
   let boardReturn: BoardReturn = 'title';
+  let raceReturn: 'tracks' | 'daily' = 'tracks'; // where leaving a single-player race goes
 
   // ---- online state ----
   let conn: RaceConnection | null = null;
@@ -81,13 +90,16 @@ export function createMenu(root: HTMLElement): void {
 
   const toast = createToast();
   const title = createTitle({
-    onPlay: () => goto('tracks'),
+    onPlay: () => (tutorialDone() ? goto('tracks') : startTutorial()), // first run: guided tutorial
+    onDaily: () => goto('daily'),
+    onTutorial: () => startTutorial(),
     onOnline: () => goto('online'),
     onLeaderboards: () => openLeaderboard(tracks.selected(), 'title'),
     onSettings: () => { settingsReturn = 'title'; goto('settings'); },
+    onGarage: () => goto('garage'),
   });
   const tracks = createTracks({
-    initial: lastTrack, onBack: () => goto('title'), onStart: (id) => void startRace(id),
+    initial: lastTrack, onBack: () => goto('title'), onStart: (id) => openLoadout({ kind: 'race', trackId: id }),
     onLeaderboard: (id) => openLeaderboard(id, 'tracks'),
   });
   const settings = createSettings({
@@ -95,6 +107,12 @@ export function createMenu(root: HTMLElement): void {
     onQuality: (q) => session?.setQuality(q),
     onGhost: (on) => session?.setGhostEnabled(on),
     onVolume: (v) => window.dispatchEvent(new CustomEvent('racer:volume', { detail: v })),
+    onTutorial: () => { if (!session) startTutorial(); },
+    canTutorial: () => !session,
+  });
+  const daily = createDaily({
+    onBack: () => goto('title'),
+    onStart: (c) => void startRace(c.trackId, { mode: createDailyMode(c), returnTo: 'daily', label: 'Daily challenge' }),
   });
   const pause = createPause({
     onResume: () => resume(),
@@ -107,7 +125,7 @@ export function createMenu(root: HTMLElement): void {
     onSettings: () => { settingsReturn = 'onlinePause'; show('settings'); },
     onLeave: () => void leaveRoom(),
   });
-  const loading = createLoading({ onBack: () => (onlineLoading || conn ? show('lobby') : goto('tracks')) });
+  const loading = createLoading({ onBack: () => (onlineLoading || conn ? show('lobby') : goto(raceReturn)) });
   const countdown = createCountdown();
   layer.appendChild(countdown.el);
 
@@ -129,9 +147,30 @@ export function createMenu(root: HTMLElement): void {
     onLeaderboard: (id) => openLeaderboard(id, 'onlineResults'),
   });
   const leaderboard = createLeaderboard({ onBack: () => closeLeaderboard() });
+  const garage = createGarage({ onBack: () => goto('title') });
+
+  // ---- twist loadout: picked before a single-player race and from the online lobby ----
+  type LoadoutFor = { kind: 'race'; trackId: string } | { kind: 'lobby' };
+  let loadoutFor: LoadoutFor = { kind: 'lobby' };
+  const loadout = createLoadout({
+    onBack: () => (loadoutFor.kind === 'race' ? show('tracks') : goto('lobby')),
+    onConfirm: (t) => {
+      twistBtn.set(t);
+      if (loadoutFor.kind === 'race') void startRace(loadoutFor.trackId);
+      else { conn?.setTwist(t); goto('lobby'); }
+    },
+  });
+  const twistBtn = createTwistButton(() => openLoadout({ kind: 'lobby' }));
+  lobby.el.querySelector('.mlobby-ready')?.before(twistBtn.el);
+  function openLoadout(f: LoadoutFor): void {
+    loadoutFor = f;
+    if (f.kind === 'race') loadout.open({ confirm: 'Start race', sub: MENU_TRACKS.find((t) => t.id === f.trackId)?.name ?? f.trackId });
+    else loadout.open({ confirm: 'Lock in', sub: 'Everyone in the room sees your pick' });
+    show('loadout');
+  }
 
   const screens: Partial<Record<ScreenId, Screen>> = {
-    title, tracks, settings, pause, loading, online, lobby, onlineResults: results, onlinePause, leaderboard,
+    title, tracks, settings, pause, loading, online, lobby, onlineResults: results, onlinePause, leaderboard, daily, loadout, garage,
   };
   for (const s of Object.values(screens)) { s.el.inert = true; layer.appendChild(s.el); }
   layer.appendChild(toast.el);
@@ -158,7 +197,11 @@ export function createMenu(root: HTMLElement): void {
   /** Public navigation, also exposed as window.__ui.goto for tests. */
   function goto(next: ScreenId | string): void {
     switch (next) {
-      case 'title': case 'tracks': case 'loading':
+      case 'tutorial': // debug / tests: window.__ui.goto('tutorial')
+        if (conn) return;
+        if (session) disposeSession();
+        startTutorial(); return;
+      case 'title': case 'tracks': case 'loading': case 'daily': case 'garage':
         if (conn && next !== 'loading') void leaveRoom(next);
         else if (session && next !== 'loading') { exitToTracks(); if (next === 'tracks') return; }
         show(next); return;
@@ -187,6 +230,9 @@ export function createMenu(root: HTMLElement): void {
         if (conn) { show('lobby'); return; }
         if (session) exitToTracks();
         show('online'); return;
+      case 'loadout':
+        if (session) return;
+        openLoadout(conn ? { kind: 'lobby' } : { kind: 'race', trackId: tracks.selected() }); return;
       case 'lobby':
         if (!conn) { lobby.render(MOCK_VIEW, MOCK_SELF, Date.now()); lobby.setBoard(mockBoard()); }
         else if (view) lobby.render(view, conn.sessionId, conn.serverNow());
@@ -221,10 +267,16 @@ export function createMenu(root: HTMLElement): void {
   // =====================================================================
   // Single-player race
   // =====================================================================
-  async function startRace(trackId: string): Promise<void> {
+  function startTutorial(): void {
+    void startRace(TUTORIAL_TRACK_ID, { mode: createTutorialMode(), returnTo: 'tracks', label: 'Tutorial', remember: false });
+  }
+
+  async function startRace(trackId: string, o: { mode?: ModeController; returnTo?: 'tracks' | 'daily'; label?: string; remember?: boolean } = {}): Promise<void> {
     if (session || screen === 'loading') return;
-    try { localStorage.setItem(LAST_TRACK_KEY, trackId); } catch { /* ignore */ }
-    const name = MENU_TRACKS.find((t) => t.id === trackId)?.name ?? trackId;
+    if (o.remember !== false && !o.returnTo) { try { localStorage.setItem(LAST_TRACK_KEY, trackId); } catch { /* ignore */ } }
+    raceReturn = o.returnTo ?? 'tracks';
+    const mode = o.mode ?? createTimeTrialMode();
+    const name = o.label ?? MENU_TRACKS.find((t) => t.id === trackId)?.name ?? trackId;
     loading.set(name);
     show('loading');
     const token = ++loadToken;
@@ -236,6 +288,7 @@ export function createMenu(root: HTMLElement): void {
     try {
       s = await startGame(h, {
         trackId,
+        mode,
         onPauseRequest: () => { if (session === s) openPause(); },
         onExit: () => { if (session === s) exitToTracks(); },
       });
@@ -304,7 +357,7 @@ export function createMenu(root: HTMLElement): void {
   function exitToTracks(): void {
     if (onlineSession || conn) { void leaveRoom(); return; }
     disposeSession();
-    show('tracks');
+    show(raceReturn);
   }
 
   // =====================================================================
@@ -322,7 +375,8 @@ export function createMenu(root: HTMLElement): void {
     let rc: RaceConnection;
     try {
       const net = connect(serverUrl());
-      const p = c.kind === 'create' ? net.createRoom(c.name) : c.kind === 'join' ? net.joinByCode(c.code, c.name) : net.quickMatch(c.name);
+      const tw = savedTwist();
+      const p = c.kind === 'create' ? net.createRoom(c.name, tw) : c.kind === 'join' ? net.joinByCode(c.code, c.name, tw) : net.quickMatch(c.name, tw);
       rc = await withTimeout(p, CONNECT_TIMEOUT_MS);
     } catch (err) {
       console.warn('[ui] online connect failed', err);
@@ -358,6 +412,9 @@ export function createMenu(root: HTMLElement): void {
         if (!colorSent && v.players[rc.sessionId]) {
           colorSent = true;
           if (v.players[rc.sessionId].color !== color) rc.setColor(color);
+          // garage car (cosmetic): optional field on setReady, re-sending the current ready flag so nothing else changes
+          const car = garageCarForOnline();
+          if (v.players[rc.sessionId].car !== car) rc.room.send('setReady', { ready: v.players[rc.sessionId].ready, car });
         }
         onRoomState(v);
       }),
@@ -412,6 +469,7 @@ export function createMenu(root: HTMLElement): void {
     if (backToLobby) { lastResults = null; disposeSession(); }
     if (v.phase === 'results') results.setHost(v.hostId === c.sessionId);
     if (screen === 'lobby' || !session) lobby.render(v, c.sessionId, c.serverNow());
+    if (self) { twistBtn.set(self.twist); twistBtn.el.hidden = v.phase !== 'lobby' && v.phase !== 'results'; }
     if (backToLobby) { if (screen === 'leaderboard') boardReturn = 'lobby'; else show('lobby'); }
     if (v.trackId !== boardTrack) refreshBoard();
   }
@@ -419,6 +477,7 @@ export function createMenu(root: HTMLElement): void {
   function onResults(m: ResultsMsg): void {
     const c = conn; if (!c) return;
     lastResults = m;
+    if (m.results.some((r) => r.id === c.sessionId && r.place > 0)) recordOnlineFinish(); // garage unlock progress
     const bests = roomBests.get(m.trackId) ?? new Map<string, BoardRow>();
     for (const r of m.results) {
       if (r.bestLapMs <= 0) continue;
@@ -563,9 +622,10 @@ export function createMenu(root: HTMLElement): void {
       if (screen === 'pause') resume();
       else if (screen === 'onlinePause') closeOnlinePause();
       else if (screen === 'settings') goto(settingsReturn);
-      else if (screen === 'tracks') goto('title');
+      else if (screen === 'tracks' || screen === 'daily' || screen === 'garage') goto('title');
       else if (screen === 'online' && !online.isBusy()) goto('title');
       else if (screen === 'leaderboard') closeLeaderboard();
+      else if (screen === 'loadout') loadout.back();
       return;
     }
     const dir = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];

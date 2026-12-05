@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { Pose, RaceConnection } from '../net/net';
-import { buildCarMesh, type CarMesh } from './carMesh';
+import { buildCarMesh, DEFAULT_CAR_ID, isCarId, type CarMesh } from './carMesh';
 import { Sparks } from './particles';
 
 /** Name tags are fully opaque up to TAG_NEAR_M, fade out until TAG_FAR_M. */
@@ -92,8 +92,11 @@ export class RemoteCarsView {
       if (id === this.selfId) continue;
       const pv = players[id];
       if (!pv || pv.spectator) continue;
+      // rivals render the car they picked in their garage (older clients / unknown ids: the default jeep)
+      const carId = isCarId(pv.car) ? pv.car : DEFAULT_CAR_ID;
       let r = this.cars.get(id);
-      if (!r) r = this.add(id, pose);
+      if (r && r.car.carId !== carId) { this.remove(id, r); r = undefined; }
+      if (!r) r = this.add(id, pose, carId);
       if (pv.color !== r.color) { r.color = pv.color; r.car.setBodyColor(pv.color); }
       const tagKey = `${pv.name}\u0000${pv.color}`;
       if (tagKey !== r.tagKey) {
@@ -148,8 +151,8 @@ export class RemoteCarsView {
     }
   }
 
-  private add(id: string, pose: Pose): Remote {
-    const car = buildCarMesh();
+  private add(id: string, pose: Pose, carId: string): Remote {
+    const car = buildCarMesh(carId);
     const tag = new THREE.Sprite(new THREE.SpriteMaterial({ transparent: true, depthWrite: false, fog: false }));
     tag.renderOrder = 5;
     tag.position.y = TAG_HEIGHT_M;

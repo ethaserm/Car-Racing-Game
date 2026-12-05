@@ -1,4 +1,5 @@
 import { DEFAULT_PORT, NAME_MAX, PALETTE, type LeaderboardRow, type Twist } from '../../net/protocol';
+import { TWISTS } from '@racer/shared';
 import { h } from './dom';
 
 // Helpers shared by the online screens: server URLs, invite links, room-code formatting, saved name/colour.
@@ -60,7 +61,7 @@ export const savedColor = (): string => {
 export const saveColor = (c: string): void => set(COLOR_KEY, c);
 
 export function twistLabel(t: Twist | string): string {
-  return t === 'drift-charge' ? 'Drift charge' : String(t).replace(/-/g, ' ');
+  return TWISTS.find((x) => x.id === t)?.name ?? String(t).replace(/-/g, ' ');
 }
 
 export const CROWN_SVG = `<svg viewBox="0 0 24 18" width="22" height="17" aria-hidden="true"><path d="M2 15 1 4l6 5 5-8 5 8 6-5-1 11z" fill="#FFC43D" stroke="#C4911A" stroke-width="1.6" stroke-linejoin="round"/><rect x="2" y="14.5" width="20" height="3" rx="1" fill="#C4911A"/></svg>`;

@@ -17,6 +17,9 @@ import { audio } from '../audio';
 import { KeyInput } from './input';
 import { loadTrack } from './track';
 import type { Track } from './track';
+import { AbilityFx, savedTwist } from './abilityFx';
+import { isTwist, type TwistId } from '@racer/shared';
+import type { ModeController, ModeFrame } from './modes/types';
 
 const GHOST_ON_KEY = 'racer.ghost.on';
 const QUALITY_KEY = 'racer.quality';
@@ -45,6 +48,10 @@ export interface GameOptions {
    * results overlay is shown, and dispose() does NOT leave the room.
    */
   online?: { conn: RaceConnection; selfId: string };
+  /** Twist loadout override (single-player; online always uses the room's synced twist). Default: racer.twist. */
+  twist?: TwistId;
+  /** Single-player mode (time trial, tutorial, daily); see modes/types.ts. Ignored online. */
+  mode?: ModeController;
 }
 
 export interface GameSession {
@@ -183,6 +190,7 @@ export async function startGame(root: HTMLElement, opts: GameOptions = { trackId
     if (pill) pill.style.display = 'none';
   }
   const input = new KeyInput();
+  const mode = online ? null : opts.mode ?? null;
   const ghostCar = new GhostCar(scene);
   const rec = createRecorder(trackId);
   const loaded = online ? { run: null, splits: null } : loadGhost();
@@ -211,10 +219,12 @@ export async function startGame(root: HTMLElement, opts: GameOptions = { trackId
     return { x: p.x + Math.cos(p.h) * off, z: p.z - Math.sin(p.h) * off, h: p.h };
   };
   let gridSlot = me()?.grid ?? 0;
+  const roomTwist = me()?.twist;
+  const twist: TwistId = online ? (isTwist(roomTwist) ? roomTwist : savedTwist()) : opts.twist && isTwist(opts.twist) ? opts.twist : savedTwist();
   const spawn = () => {
-    if (!online) return createCar(start.x, start.z, start.h);
+    if (!online) return createCar(start.x, start.z, start.h, twist);
     const g = gridPose(gridSlot);
-    return createCar(g.x, g.z, g.h);
+    return createCar(g.x, g.z, g.h, twist);
   };
   let car = spawn();
   let prev = { ...car };
@@ -243,6 +253,13 @@ export async function startGame(root: HTMLElement, opts: GameOptions = { trackId
   let inputOverride: (() => Input) | null = null;
   const remoteView = online ? new RemoteCarsView(scene, online.conn, online.selfId) : null;
   const unsubs: (() => void)[] = [];
+  const abil = new AbilityFx({
+    scene, twist, selfId: online?.selfId ?? 'me', track, remotes: remoteView,
+    colorOf: (id) => online?.conn.state?.players[id]?.color ?? null,
+    send: online ? (m) => online.conn.sendAbility(m) : undefined,
+    shake: addShake,
+  });
+  if (online) unsubs.push(online.conn.onAbility((m) => abil.onRemote(m)));
 
   const restart = () => {
     if (disposed || online) return; // no restarts in an online race
@@ -253,7 +270,9 @@ export async function startGame(root: HTMLElement, opts: GameOptions = { trackId
     input.clear();
     hud.hideResults();
     skids.reset(true); shake = 0; wasGrounded = true; prevTier = 0; prevBoostLeft = 0;
+    abil.reset();
     snapCamera = true;
+    mode?.onRestart?.();
   };
 
   rec.sample(0, car);
@@ -295,7 +314,10 @@ export async function startGame(root: HTMLElement, opts: GameOptions = { trackId
     nextCp = 1;
     if (lapsDone >= LAPS) {
       finishRace();
-      if (!online) hud.showResults({ totalMs: timeMs, lapTimes: [...lapTimes], bestMs: Math.min(...lapTimes) }, restart, opts?.onExit);
+      if (!online) {
+        const r = { totalMs: timeMs, lapTimes: [...lapTimes], bestMs: Math.min(...lapTimes) };
+        hud.showResults(r, restart, opts?.onExit, mode?.onFinish?.(r) ?? null);
+      }
     }
   }
 
@@ -340,7 +362,7 @@ export async function startGame(root: HTMLElement, opts: GameOptions = { trackId
 
   /** Put the car at a pose with zero speed (server snap-back or respawn). */
   function placeCar(x: number, y: number, z: number, h: number) {
-    car = { ...createCar(x, z, h), y };
+    car = { ...createCar(x, z, h, twist), y, ab: { ...car.ab, t: 0, tid: '', spin: 0 } }; // cooldowns survive respawns
     prev = { ...car };
     const pr = track.project(x, z);
     lastS = pr.s; lateral = pr.lateral;
@@ -489,15 +511,17 @@ export async function startGame(root: HTMLElement, opts: GameOptions = { trackId
     if (input.respawnQueued) { input.respawnQueued = false; if (online && !paused) respawn(); }
     const keys = input.read();
     const inp = inputOverride ? { ...inputOverride() } : keys;
-    if (finished || paused) { inp.throttle = 0; inp.steer = 0; inp.drift = false; inp.jump = false; }
+    if (finished || paused) { inp.throttle = 0; inp.steer = 0; inp.drift = false; inp.jump = false; inp.ability = false; }
     if (!paused) {
       acc += frameDt;
       while (acc >= DT) {
         if (online && !finished) timeMs = Math.max(0, online.conn.raceTimeMs());
         prev = { ...car };
         const vyBefore = car.vy;
-        car = stepCar(car, inp, DT);
-        inp.jump = false;
+        abil.preStep(DT);
+        car = stepCar(car, inp, DT, { ability: abil.env });
+        abil.postStep(prev, car);
+        inp.jump = false; inp.ability = false;
         if (wasGrounded && !car.grounded) audio.jump();
         else if (!wasGrounded && car.grounded) { const hard = Math.min(1, Math.max(0.2, -vyBefore / 12)); audio.land(hard); addShake(0.2 + hard * 0.5); }
         wasGrounded = car.grounded;
@@ -541,6 +565,7 @@ export async function startGame(root: HTMLElement, opts: GameOptions = { trackId
     carMesh.setSteer(steerShown);
 
     remoteView?.update(frameDt);
+    abil.update(frameDt, car, x, y, z, paused);
     // chase camera (online, after finishing: follows the leading racer still on track)
     let fx = x, fy = y, fz = z, fh = heading, fSpeed = car.speedKmh;
     let boost = Math.min(1, car.boostLeft > 0 ? car.boostStrength / 0.5 : 0);
@@ -620,12 +645,22 @@ export async function startGame(root: HTMLElement, opts: GameOptions = { trackId
       distanceToNextM: finished ? null : track.forwardDist(lastS, checkpointS[nextCp % N_CP]), seed: online ? online.conn.code : track.name,
     });
 
+    hud.setAbility(abil.hud(car));
+
     // audio: engine loops while racing, quiet when paused / finished
     if (!paused && !finished) {
       audioQuiet = false;
       audio.setEngine(car.speedKmh, car.boostLeft > 0, { throttle: Math.abs(inp.throttle), grounded: car.grounded, surface: Math.abs(lateral) > ROAD_HALF ? 'grass' : 'road' });
       audio.drift(car.driftTier, car.drifting && car.grounded);
     } else if (!audioQuiet) { audioQuiet = true; audio.silence(); }
+
+    if (mode) {
+      const mf: ModeFrame = {
+        car, input: inp, timeMs: elapsedMs, paused, finished, lap: Math.min(lapsDone + 1, LAPS), laps: LAPS, nextCheckpoint: nextCp % N_CP,
+        checkpoints: N_CP, offPath: Math.abs(lateral) > ROAD_HALF, distanceToNextM: finished ? null : track.forwardDist(lastS, checkpointS[nextCp % N_CP]),
+      };
+      mode.update(mf);
+    }
 
     renderer.info.reset();
     post.render();
@@ -686,8 +721,10 @@ export async function startGame(root: HTMLElement, opts: GameOptions = { trackId
       perf.dispose();
       audio.silence();
       audio.stopMusic();
+      mode?.dispose();
       hud.destroy();
       ghostCar.dispose();
+      abil.dispose();
       world.dispose();
       scene.remove(carMesh.group, sparks.points, skids.mesh);
       camera.remove(lines.mesh);
@@ -728,6 +765,7 @@ export async function startGame(root: HTMLElement, opts: GameOptions = { trackId
     return startGame(c.root, { ...c.opts, trackId: id });
   };
 
+  mode?.attach({ trackId, kind: 'circuit', overlayRoot: root, restart, exit: () => opts.onExit?.() });
   raf = requestAnimationFrame(frame);
   return session;
 }

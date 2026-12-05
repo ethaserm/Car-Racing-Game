@@ -12,7 +12,7 @@ export const PALETTE = {
   sea: '#4FBFC4', shallow: '#93D9C8', coral: '#F2543D', cream: '#FFF6E3', sun: '#FFE6C8', sunGlow: '#FFF0C8',
   quay: '#E9D4AA', plank: '#B9835A', plankDark: '#8F6142',
 };
-const SUN_DIR = new THREE.Vector3(0.74, 0.48, 0.5).normalize();
+export const SUN_DIR = new THREE.Vector3(0.74, 0.48, 0.5).normalize();
 const SMALL_RANGE = 170; // m, draw distance for grass/flower tiles (tile centre to camera)
 const SEA_Y = -1.2;
 
@@ -52,11 +52,11 @@ const THEMES: Record<TrackTheme, ThemeCfg> = {
 };
 
 // ============================================================================ helpers
-const C = (c: THREE.ColorRepresentation) => new THREE.Color(c);
+export const C = (c: THREE.ColorRepresentation) => new THREE.Color(c);
 const ss = (a: number, b: number, x: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 const angDiff = (a: number, b: number) => Math.atan2(Math.sin(a - b), Math.cos(a - b));
 
-function rng(seed: number) {
+export function rng(seed: number) {
   let s = seed >>> 0;
   return () => {
     s = (s + 0x6d2b79f5) >>> 0;
@@ -91,7 +91,7 @@ function makeNoise(seed: number) {
 const N1 = makeNoise(7), N2 = makeNoise(99), N3 = makeNoise(2024);
 
 /** Tracks every GPU resource a world creates (shared asset templates are never registered). */
-class Owned {
+export class Owned {
   readonly geos = new Set<THREE.BufferGeometry>();
   readonly mats = new Set<THREE.Material>();
   readonly texs = new Set<THREE.Texture>();
@@ -138,11 +138,11 @@ function distField(track: Track): DistField {
 }
 
 // ============================================================================ sky, sea
-function buildSky(own: Owned): THREE.Mesh {
+export function buildSky(own: Owned, colors: { top: string; mid: string; horizon: string; fog: string } = { top: PALETTE.skyTop, mid: PALETTE.skyMid, horizon: PALETTE.horizon, fog: PALETTE.fog }): THREE.Mesh {
   const mat = own.mat(new THREE.ShaderMaterial({
     side: THREE.BackSide, depthWrite: false, fog: false,
     uniforms: {
-      top: { value: C(PALETTE.skyTop) }, mid: { value: C(PALETTE.skyMid) }, horizon: { value: C(PALETTE.horizon) }, ground: { value: C(PALETTE.fog) },
+      top: { value: C(colors.top) }, mid: { value: C(colors.mid) }, horizon: { value: C(colors.horizon) }, ground: { value: C(colors.fog) },
       sunDir: { value: SUN_DIR.clone() }, sunCol: { value: C(PALETTE.sunGlow) },
     },
     vertexShader: /* glsl */`
@@ -190,7 +190,7 @@ function buildSea(own: Owned, x: number, z: number): { mesh: THREE.Mesh; uniform
 }
 
 // ============================================================================ road
-function roadTexture(own: Owned, roadWidth: number): THREE.CanvasTexture {
+export function roadTexture(own: Owned, roadWidth: number): THREE.CanvasTexture {
   const W = 512, Hh = 1024, LEN = 25; // roadWidth across, 25 m along
   const cv = document.createElement('canvas'); cv.width = W; cv.height = Hh;
   const g = cv.getContext('2d')!;
@@ -264,7 +264,7 @@ function buildRoad(own: Owned, track: Track): THREE.Mesh {
 interface InstOpts { cast?: boolean; receive?: boolean; tile?: number; fog?: boolean; material?: (m: THREE.Material) => THREE.Material }
 
 const _q = new THREE.Quaternion(), _e = new THREE.Euler(), _p = new THREE.Vector3(), _s = new THREE.Vector3();
-function mat4(x: number, y: number, z: number, ry: number, sx: number, sy = sx, sz = sx, rx = 0, rz = 0): THREE.Matrix4 {
+export function mat4(x: number, y: number, z: number, ry: number, sx: number, sy = sx, sz = sx, rx = 0, rz = 0): THREE.Matrix4 {
   _e.set(rx, ry, rz, 'YXZ'); _q.setFromEuler(_e);
   return new THREE.Matrix4().compose(_p.set(x, y, z), _q, _s.set(sx, sy, sz));
 }

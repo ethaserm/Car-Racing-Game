@@ -1,0 +1,76 @@
+/* ---------- Garage ---------- */
+.mgarage { justify-content: safe center; gap: clamp(10px, 2.2vh, 22px); padding-top: max(20px, 4vh); overflow-y: auto; }
+.mgar-head { width: min(1040px, 100%); }
+.mgar-main { width: min(1040px, 100%); display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(280px, 1fr); gap: 18px; align-items: stretch; }
+
+.mgar-stage { position: relative; min-height: clamp(240px, 46vh, 460px); border-radius: 26px; overflow: hidden;
+  background: radial-gradient(ellipse at 50% 78%, rgba(255, 246, 227, .55) 0%, rgba(255, 246, 227, .18) 45%, rgba(255, 246, 227, 0) 70%); }
+.mgar-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; touch-action: pan-y; }
+.mgar-canvas:active { cursor: grabbing; }
+.mgar-canvas.is-off { display: none; }
+.mscreen.is-active .mgar-stage { animation: mpanel-in .5s var(--spring) both; }
+.mgar-drag { position: absolute; left: 0; right: 0; bottom: 10px; margin: 0; text-align: center; pointer-events: none;
+  font-weight: 800; font-size: 13px; color: rgba(255, 255, 255, .85); text-shadow: 0 2px 0 rgba(20, 40, 110, .3); }
+.mgar-lockbadge { position: absolute; top: 14px; left: 14px; display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px;
+  border-radius: 999px; background: rgba(43, 43, 43, .78); color: #fff; font-family: 'Fredoka', sans-serif; font-weight: 600; font-size: 16px; }
+
+.mgar-panel { background: var(--cream); border-radius: 26px; box-shadow: 0 8px 0 var(--cream-shadow), 0 24px 50px rgba(40, 20, 60, .25);
+  padding: 20px 22px 18px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.mscreen.is-active .mgar-panel { animation: mpanel-in .5s var(--spring) .06s both; }
+.mgar-name { margin: 0; font-family: 'Fredoka', sans-serif; font-weight: 700; font-size: 30px; line-height: 1.05; }
+.mgar-blurb { margin: 0; font-weight: 700; font-size: 15px; line-height: 1.35; opacity: .72; }
+.mgar-label { font-family: 'Fredoka', sans-serif; font-weight: 600; font-size: 18px; display: block; margin-bottom: 8px; }
+.mgar-paint.is-disabled { opacity: .45; }
+.mgar-swatches { gap: 8px; margin-bottom: 0; }
+.mgar-swatches .mswatch { width: 38px; height: 38px; box-shadow: inset 0 -4px 0 rgba(0, 0, 0, .14); }
+.mgar-swatches .mswatch[aria-checked="true"] { box-shadow: 0 0 0 3px #fff, 0 0 0 6px var(--ink); }
+.mgar-swatches .mswatch[aria-checked="true"]::after { font-size: 18px; }
+.mgar-swatches .mswatch[data-c="#FFF6E3"][aria-checked="true"]::after { color: var(--ink); text-shadow: none; }
+.mgar-factory { position: relative; background: conic-gradient(from 45deg, var(--c) 0 50%, #FFF6E3 50% 100%) !important; }
+.mgar-use { margin-top: auto; min-height: 56px; font-size: 24px; }
+.mgar-use.is-pop { animation: mgar-pop .45s var(--spring); }
+@keyframes mgar-pop { 40% { transform: scale(1.06); } }
+.mgar-note { margin: 0; text-align: center; font-weight: 700; font-size: 12px; opacity: .5; }
+
+.mgar-req { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 6px 10px; padding: 12px 14px; border-radius: 16px;
+  background: rgba(43, 43, 43, .07); }
+.mgar-req-ico { color: var(--ink); opacity: .7; display: inline-flex; }
+.mgar-req-text { font-family: 'Fredoka', sans-serif; font-weight: 600; font-size: 17px; grid-column: 2 / 4; }
+.mgar-bar { grid-column: 1 / 3; height: 12px; border-radius: 999px; background: rgba(43, 43, 43, .12); overflow: hidden; }
+.mgar-bar-fill { display: block; height: 100%; width: 0; border-radius: inherit; background: var(--gold); box-shadow: inset 0 -3px 0 var(--gold-shadow);
+  transition: width .5s var(--ease-out); }
+.mgar-bar-text { font-weight: 800; font-size: 13px; opacity: .7; }
+
+.mgar-strip { width: min(1040px, 100%); display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; padding-bottom: 8px; }
+.mgar-card { --c: #999; position: relative; display: flex; align-items: center; gap: 10px; min-height: 58px; padding: 10px 14px; border: 0; border-radius: 16px;
+  cursor: pointer; background: var(--cream); color: var(--ink); box-shadow: 0 5px 0 var(--cream-shadow); text-align: left;
+  font-family: 'Fredoka', sans-serif; font-weight: 600; font-size: 18px; line-height: 1.1;
+  transition: transform .25s var(--spring), box-shadow .12s ease; }
+.mscreen.is-active .mgar-card { animation: mpop-card .5s var(--spring) both; animation-delay: calc(var(--i, 0) * 50ms + .1s); }
+@keyframes mpop-card { from { opacity: 0; transform: translateY(18px) scale(.9); } }
+.mgar-card:hover { transform: translateY(-2px); }
+.mgar-card.is-selected { box-shadow: 0 5px 0 var(--cream-shadow), 0 0 0 4px var(--ink); transform: translateY(-3px); }
+.mgar-card:focus-visible { outline: 3px solid #fff; outline-offset: 3px; box-shadow: 0 5px 0 var(--cream-shadow), 0 0 0 7px var(--ghost); }
+.mgar-card.is-locked { background: #E9E0CC; color: rgba(43, 43, 43, .6); }
+.mgar-card-dot { flex: none; width: 22px; height: 22px; border-radius: 50%; background: var(--c); box-shadow: inset 0 -3px 0 rgba(0, 0, 0, .18); }
+.mgar-card-name { flex: 1; min-width: 0; }
+.mgar-card-lock { display: inline-flex; opacity: .6; }
+.mgar-card-using { position: absolute; top: -10px; right: -6px; padding: 3px 8px; border-radius: 999px; background: var(--forest); color: #fff;
+  box-shadow: 0 3px 0 var(--forest-shadow); font-family: 'Nunito', sans-serif; font-weight: 800; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; }
+.mgar-new { position: absolute; top: -10px; left: -6px; background: var(--jump); color: #fff; box-shadow: 0 3px 0 var(--jump-shadow); font-size: 11px; transform: rotate(-4deg); }
+
+@media (max-width: 760px) {
+  .mgar-main { grid-template-columns: 1fr; }
+  .mgar-stage { min-height: 34vh; }
+  .mgar-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mscreen.is-active .mgar-card, .mscreen.is-active .mgar-stage, .mscreen.is-active .mgar-panel, .mgar-use.is-pop { animation: none; }
+}
+
+/* ---------- Title: garage tile beside Play ---------- */
+.mtitle-playrow { display: flex; gap: 12px; align-items: stretch; }
+.mtitle-playrow > .mbtn-primary { flex: 1 1 auto; min-width: 0; }
+.mscreen.is-active .mtitle-playrow > .mbtn { animation: mpop-in .55s var(--spring) both; animation-delay: calc(var(--i, 0) * 70ms + 80ms); }
+.mbtn-garage { flex: none; width: 88px; min-height: 64px; padding: 4px 6px; flex-direction: column; gap: 2px; font-size: 15px; border-radius: 18px; }
+.mbtn-garage-ico svg { display: block; width: 34px; height: 34px; }

@@ -2,18 +2,67 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
 /**
- * Player / ghost car visual.
+ * Player / ghost / rival car visual.
  *
- * buildCarMesh() returns synchronously with a light placeholder; the real model
- * (client/public/models/car.glb, built by tools/blender/car.py) is swapped in as soon
- * as it has loaded. Every instance gets its own geometry + material clones, so one
+ * buildCarMesh(carId?) returns synchronously with a light placeholder; the real model is swapped
+ * in as soon as it has loaded. The default jeep is client/public/models/car.glb (tools/blender/car.py);
+ * the garage cars are client/public/models/cars/<id>.glb (tools/blender/cars.py), fetched lazily the
+ * first time a car of that id is built. Every instance gets its own geometry + material clones, so one
  * car's colour / transparency changes never leak into another.
+ *
+ * Without an id, buildCarMesh() shows the car picked in the garage (localStorage racer.car, default
+ * 'jeep') in its saved garage paint; pass an explicit id (e.g. a rival's) to skip both.
+ * Cars are cosmetic only: every car drives with the same shared sim.
  *
  * Wheel hierarchy per corner:  steer pivot (rotation.y) -> spin pivot (rotation.x) -> mesh.
  * `wheels` holds the spin pivots, so `w.rotation.x += ...` keeps working unchanged.
  */
 
-const MODEL_URL = `${import.meta.env.BASE_URL}models/car.glb`;
+const BASE = import.meta.env.BASE_URL;
+export const DEFAULT_CAR_ID = 'jeep';
+export const SELECTED_CAR_KEY = 'racer.car';
+/** Per-car garage paint lives in racer.garage ({ paint: { [carId]: '#rrggbb' } }); see ui/screens/garage.ts. */
+export const GARAGE_KEY = 'racer.garage';
+
+export interface CarDef {
+  id: string;
+  name: string;
+  /** One-line flavour text for the garage (cosmetic: all cars share the same handling). */
+  blurb: string;
+  /** Factory paint of the model's 'Body' material. */
+  factory: string;
+  url: string;
+}
+
+export const CARS: readonly CarDef[] = [
+  { id: 'jeep', name: 'Trailblazer', blurb: 'The trusty 4x4. Roof rack, bull bar, snorkel: ready for anything.', factory: '#F2543D', url: `${BASE}models/car.glb` },
+  { id: 'hatch', name: 'Rally Hatch', blurb: 'Short, light and loud. A wall of spotlights for the night stages.', factory: '#2F7DE1', url: `${BASE}models/cars/hatch.glb` },
+  { id: 'pickup', name: 'Trail Pickup', blurb: 'Lifted, winched and loaded with jerry cans. Built for the long way round.', factory: '#3FA34D', url: `${BASE}models/cars/pickup.glb` },
+  { id: 'muscle', name: 'Muscle Coupe', blurb: 'Blower through the bonnet, fat tyres at the back. Pure swagger.', factory: '#F2B233', url: `${BASE}models/cars/muscle.glb` },
+  { id: 'buggy', name: 'Dune Buggy', blurb: 'Roll cage, open cockpit, engine out back. All air time, no roof.', factory: '#FF7A2F', url: `${BASE}models/cars/buggy.glb` },
+];
+
+export function carById(id: string | null | undefined): CarDef {
+  return CARS.find((c) => c.id === id) ?? CARS[0];
+}
+export const isCarId = (id: unknown): id is string => typeof id === 'string' && CARS.some((c) => c.id === id);
+
+const lsGet = (k: string): string | null => { try { return localStorage.getItem(k); } catch { return null; } };
+
+/** The car chosen in the garage (falls back to the jeep for unknown / missing values). */
+export function selectedCarId(): string {
+  const id = lsGet(SELECTED_CAR_KEY);
+  return isCarId(id) ? id : DEFAULT_CAR_ID;
+}
+
+/** Saved garage paint for a car (null = factory colour). */
+export function garagePaint(carId: string): string | null {
+  try {
+    const o = JSON.parse(lsGet(GARAGE_KEY) ?? '{}') as { paint?: Record<string, unknown> };
+    const c = o?.paint?.[carId];
+    return typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c) ? c : null;
+  } catch { return null; }
+}
 const WHEEL_NAMES = ['wheel_FL', 'wheel_FR', 'wheel_RL', 'wheel_RR'] as const;
 /** Fallback hub positions (match tools/blender/car.py); replaced by the GLB's node positions. */
 const WHEEL_POS: Record<(typeof WHEEL_NAMES)[number], [number, number, number]> = {
@@ -30,6 +79,8 @@ export interface CarMesh {
   group: THREE.Group;
   /** Spin pivots in FL, FR, RL, RR order. Rotate `.x` to roll the wheels. */
   wheels: THREE.Object3D[];
+  /** Id of the car model shown (see CARS). */
+  readonly carId: string;
   rearWheelLocal: THREE.Vector3[];
   /** Turn the front wheels; `steer` is the -1..1 input value. */
   setSteer(steer: number): void;
@@ -41,7 +92,7 @@ export interface CarMesh {
 }
 
 // ------------------------------------------------------------------ template loading
-let templatePromise: Promise<THREE.Object3D> | null = null;
+const templates = new Map<string, Promise<THREE.Object3D>>();
 
 function toLambert(src: THREE.Material): THREE.Material {
   const s = src as THREE.MeshStandardMaterial;
@@ -58,10 +109,15 @@ function toLambert(src: THREE.Material): THREE.Material {
   return m;
 }
 
-/** Starts (once) and returns the GLB load. Safe to call early to warm the cache. */
-export function preloadCarModel(): Promise<THREE.Object3D> {
-  if (!templatePromise) {
-    templatePromise = new GLTFLoader().loadAsync(MODEL_URL).then((gltf) => {
+/**
+ * Starts (once per car) and returns the GLB load. Safe to call early to warm the cache.
+ * A garage car whose GLB fails to load falls back to the default jeep.
+ */
+export function preloadCarModel(carId: string = DEFAULT_CAR_ID): Promise<THREE.Object3D> {
+  const def = carById(carId);
+  let p = templates.get(def.id);
+  if (!p) {
+    p = new GLTFLoader().loadAsync(def.url).then((gltf) => {
       const converted = new Map<THREE.Material, THREE.Material>();
       gltf.scene.traverse((o) => {
         const mesh = o as THREE.Mesh;
@@ -75,8 +131,17 @@ export function preloadCarModel(): Promise<THREE.Object3D> {
       });
       return gltf.scene;
     });
+    if (def.id !== DEFAULT_CAR_ID) {
+      p = p.catch((err) => {
+        console.warn(`${def.id} car failed to load; using the default car`, err);
+        return preloadCarModel(DEFAULT_CAR_ID);
+      });
+    } else {
+      p.catch(() => templates.delete(def.id)); // allow a retry later
+    }
+    templates.set(def.id, p);
   }
-  return templatePromise;
+  return p;
 }
 
 /** Deep clone with per-instance geometry and material copies. */
@@ -125,9 +190,16 @@ function buildPlaceholder(): { body: THREE.Group; wheel: () => THREE.Mesh; dispo
 }
 
 // ------------------------------------------------------------------ public API
-export function buildCarMesh(): CarMesh {
+/**
+ * `carId` omitted: the garage selection (racer.car) in its garage paint. Explicit id: that car in its
+ * factory paint (call setBodyColor to tint it). Unknown ids fall back to the default jeep.
+ */
+export function buildCarMesh(carId?: string | null): CarMesh {
+  const useGarage = carId === undefined;
+  const def = carById(useGarage ? selectedCarId() : carId);
   const group = new THREE.Group();
   group.name = 'carMesh';
+  group.userData.carId = def.id;
 
   const placeholder = buildPlaceholder();
   group.add(placeholder.body);
@@ -148,7 +220,9 @@ export function buildCarMesh(): CarMesh {
   }
 
   let ready = false;
-  let bodyColor: THREE.Color | null = null;
+  const paint = useGarage ? garagePaint(def.id) : null;
+  let bodyColor: THREE.Color | null = paint ? new THREE.Color(paint) : null;
+  const rearWheelLocal = [new THREE.Vector3(-0.84, 0.1, -1.35), new THREE.Vector3(0.84, 0.1, -1.35)];
   const readyCbs: ((g: THREE.Group) => void)[] = [];
 
   const applyBodyColor = () => {
@@ -161,7 +235,7 @@ export function buildCarMesh(): CarMesh {
     });
   };
 
-  preloadCarModel().then((template) => {
+  preloadCarModel(def.id).then((template) => {
     const model = instantiate(template);
     const carNode = model.getObjectByName('car') ?? model;
 
@@ -177,6 +251,9 @@ export function buildCarMesh(): CarMesh {
       old.forEach((c) => spin.remove(c));
       spin.add(node);
     });
+    // drift sparks / skid marks follow the real rear contact patches (updated in place: callers keep the array)
+    rearWheelLocal[0].set(steerPivots[3].position.x, 0.1, steerPivots[3].position.z - 0.05);
+    rearWheelLocal[1].set(steerPivots[2].position.x, 0.1, steerPivots[2].position.z - 0.05);
     group.remove(placeholder.body);
     placeholder.dispose();
     carNode.removeFromParent();
@@ -187,13 +264,14 @@ export function buildCarMesh(): CarMesh {
     readyCbs.splice(0).forEach((cb) => cb(group));
     (group as THREE.Object3D).dispatchEvent({ type: CAR_READY_EVENT } as never);
   }).catch((err) => {
-    console.warn('car.glb failed to load; keeping placeholder car', err);
+    console.warn(`${def.id} car model failed to load; keeping placeholder car`, err);
   });
 
   return {
     group,
     wheels,
-    rearWheelLocal: [new THREE.Vector3(-0.84, 0.1, -1.35), new THREE.Vector3(0.84, 0.1, -1.35)],
+    carId: def.id,
+    rearWheelLocal,
     setSteer(steer: number) {
       const a = THREE.MathUtils.clamp(steer, -1, 1) * MAX_STEER_RAD;
       steerPivots[0].rotation.y = a;

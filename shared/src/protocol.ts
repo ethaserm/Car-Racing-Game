@@ -1,3 +1,5 @@
+import type { TwistId } from './abilities/types';
+
 /**
  * Multiplayer wire protocol shared by the server (/server) and the client net layer (/client/src/net).
  * Pure types + constants only (no runtime deps), so both sides can import it.
@@ -7,7 +9,8 @@ export const ROOM_NAME = 'race';
 export const DEFAULT_PORT = 2567;
 
 export type Phase = 'lobby' | 'countdown' | 'racing' | 'results';
-export type Twist = 'drift-charge';
+/** Twist loadout id (see abilities/). Unknown values from older / newer clients fall back to 'drift-charge'. */
+export type Twist = TwistId;
 
 export const PALETTE = [
   '#e6194b', // red
@@ -47,7 +50,19 @@ export function normalizeRoomCode(code: string): string {
 // ---------- client -> server messages ----------
 export interface SetNameMsg { name: string }
 export interface SetColorMsg { color: string }
-export interface SetReadyMsg { ready: boolean }
+/** `twist` is optional (older clients omit it); when present and known it also sets the player's twist. */
+export interface SetReadyMsg {
+  ready: boolean; twist?: string;
+  /** Optional garage car id (cosmetic). Accepted in any phase, even when the ready flag itself is ignored. */
+  car?: string;
+}
+/** Change twist loadout (lobby / results phase only). Unknown twists are rejected with 'unknown-twist'. */
+export interface SetTwistMsg { twist: string }
+/**
+ * The local car fired its twist ability (Grapple / Ghost Trail / Paint; Drift Charge sends nothing). Pose at the
+ * moment of activation; `tid` + target position for a grapple. The server checks twist + cooldown and relays it.
+ */
+export interface AbilityUseMsg { twist: string; x: number; z: number; heading: number; tid?: string; tx?: number; tz?: number }
 export interface HostSetTrackMsg { trackId: string; laps: number }
 /** Client-authoritative motion sample, sent at <= 20 Hz. `t` = client race clock in ms (diagnostic only). */
 export interface StateMsg {
@@ -70,6 +85,8 @@ export interface ClientMessages {
   setName: SetNameMsg;
   setColor: SetColorMsg;
   setReady: SetReadyMsg;
+  setTwist: SetTwistMsg;
+  ability: AbilityUseMsg;
   hostSetTrack: HostSetTrackMsg;
   hostStart: Record<string, never> | undefined;
   again: Record<string, never> | undefined;
@@ -92,12 +109,15 @@ export interface PongMsg { c: number; s: number }
 export interface LapMsg { id: string; lap: number; lapMs: number; bestLapMs: number }
 export interface ResultEntry { id: string; name: string; color: string; place: number; finishedMs: number; bestLapMs: number }
 export interface ResultsMsg { trackId: string; laps: number; results: ResultEntry[] }
+/** Relayed twist activation of player `id` (never sent back to the player who fired it). */
+export interface AbilityEventMsg { id: string; twist: Twist; x: number; z: number; heading: number; tid?: string; tx?: number; tz?: number }
 
 export interface ServerMessages {
   rejected: RejectedMsg;
   pong: PongMsg;
   lap: LapMsg;
   results: ResultsMsg;
+  ability: AbilityEventMsg;
 }
 
 // ---------- synced state (plain-object view of the Colyseus schema) ----------
@@ -106,6 +126,8 @@ export interface PlayerView {
   name: string;
   color: string;
   twist: Twist;
+  /** Garage car id (cosmetic; '' or absent = default car). Older servers do not send it. */
+  car?: string;
   ready: boolean;
   connected: boolean;
   /** True for late joiners / unready players during a race they are not part of. */

@@ -13,6 +13,8 @@ const CONTROLS: Array<[string, string[][]]> = [
 
 export function createSettings(a: {
   onBack(): void; onQuality(q: Quality): void; onGhost(on: boolean): void; onVolume(v: number): void;
+  /** Replay the first-run tutorial (hidden when absent or during a race). */
+  onTutorial?(): void; canTutorial?(): boolean;
 }): Screen {
   const el = h('section', 'mscreen msettings', { 'aria-label': 'Settings' });
   const card = h('div', 'mpanel', { role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'mset-title' });
@@ -54,10 +56,13 @@ export function createSettings(a: {
   }
   table.append(tb);
 
+  const tut = btn('Play', 'mbtn-sm', () => a.onTutorial?.());
+  const tutRow = row('mset-t', 'Tutorial', 'Drive, drift, boost, jump and shortcuts in a guided run', tut);
   card.append(
     row('mset-q', 'Graphics quality', 'Low turns off post effects for older devices', seg),
     row('mset-g', 'Ghost car', 'Race against your best lap', sw),
     row('mset-v', 'Master volume', '', volWrap),
+    tutRow,
     table,
   );
   el.append(card);
@@ -71,5 +76,5 @@ export function createSettings(a: {
     vol.style.setProperty('--v', `${v}%`);
     volVal.textContent = `${v}%`;
   }
-  return { el, onShow() { sync(); qBtns.find((b) => b.dataset.q === prefs.quality)?.focus({ preventScroll: true }); } };
+  return { el, onShow() { tutRow.hidden = !a.onTutorial || (a.canTutorial ? !a.canTutorial() : false); sync(); qBtns.find((b) => b.dataset.q === prefs.quality)?.focus({ preventScroll: true }); } };
 }

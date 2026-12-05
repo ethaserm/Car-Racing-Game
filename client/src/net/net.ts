@@ -9,7 +9,7 @@
 import { Client, type Room } from 'colyseus.js';
 import {
   DEFAULT_PORT, ROOM_CODE_RE, ROOM_NAME, STATE_INTERVAL_MS, normalizeRoomCode,
-  type ClientMessages, type LapMsg, type PongMsg, type RaceView, type RejectedMsg, type ResultsMsg, type ServerMessages, type StateMsg,
+  type AbilityEventMsg, type AbilityUseMsg, type ClientMessages, type LapMsg, type PongMsg, type RaceView, type RejectedMsg, type ResultsMsg, type ServerMessages, type StateMsg,
 } from './protocol';
 import { RemoteCars, INTERP_DELAY_MS, type Pose } from './interp';
 
@@ -41,20 +41,20 @@ export class NetClient {
   }
 
   /** Create a private room; others join it with `race.code`. */
-  async createRoom(name: string): Promise<RaceConnection> {
-    return new RaceConnection(await this.client.create(ROOM_NAME, { name, private: true }));
+  async createRoom(name: string, twist?: string): Promise<RaceConnection> {
+    return new RaceConnection(await this.client.create(ROOM_NAME, { name, private: true, ...(twist ? { twist } : {}) }));
   }
 
   /** Join a room by its code ('fox-482' is accepted and normalised). */
-  async joinByCode(code: string, name: string): Promise<RaceConnection> {
+  async joinByCode(code: string, name: string, twist?: string): Promise<RaceConnection> {
     const c = normalizeRoomCode(code);
     if (!ROOM_CODE_RE.test(c)) throw new Error(`invalid room code '${code}'`);
-    return new RaceConnection(await this.client.joinById(c, { name }));
+    return new RaceConnection(await this.client.joinById(c, { name, ...(twist ? { twist } : {}) }));
   }
 
   /** Join any public room with a free seat, or create a new public one. */
-  async quickMatch(name: string): Promise<RaceConnection> {
-    return new RaceConnection(await this.client.joinOrCreate(ROOM_NAME, { name }));
+  async quickMatch(name: string, twist?: string): Promise<RaceConnection> {
+    return new RaceConnection(await this.client.joinOrCreate(ROOM_NAME, { name, ...(twist ? { twist } : {}) }));
   }
 
   /** Re-attach after a dropped connection (token from `race.reconnectionToken`). */
@@ -87,7 +87,7 @@ export class RaceConnection {
     });
     room.onMessage('pong', (m: PongMsg) => this.onPong(m));
     // Register no-op handlers so colyseus.js does not warn about unhandled messages.
-    for (const t of ['rejected', 'lap', 'results'] as const) room.onMessage(t, () => {});
+    for (const t of ['rejected', 'lap', 'results', 'ability'] as const) room.onMessage(t, () => {});
     this.ping();
     let n = 0;
     this.pingTimer = setInterval(() => { this.ping(); if (++n === 5) this.restartPing(5000); }, 500);
@@ -109,6 +109,8 @@ export class RaceConnection {
   onRejected(cb: (m: RejectedMsg) => void): Unsub { return this.on('rejected', cb); }
   onLap(cb: (m: LapMsg) => void): Unsub { return this.on('lap', cb); }
   onResults(cb: (m: ResultsMsg) => void): Unsub { return this.on('results', cb); }
+  /** Another racer fired their twist ability. */
+  onAbility(cb: (m: AbilityEventMsg) => void): Unsub { return this.on('ability', cb); }
   onLeave(cb: (code: number) => void): Unsub {
     this.room.onLeave(cb);
     return () => this.room.onLeave.remove(cb);
@@ -154,7 +156,11 @@ export class RaceConnection {
   }
   setName(name: string): void { this.send('setName', { name }); }
   setColor(color: string): void { this.send('setColor', { color }); }
-  setReady(ready = true): void { this.send('setReady', { ready }); }
+  setReady(ready = true, twist?: string): void { this.send('setReady', twist ? { ready, twist } : { ready }); }
+  /** Change twist loadout (lobby / results only; the server rejects unknown twists with 'unknown-twist'). */
+  setTwist(twist: string): void { this.send('setTwist', { twist }); }
+  /** Announce a twist activation of the local car (relayed to the other racers). */
+  sendAbility(m: AbilityUseMsg): void { this.send('ability', m); }
   hostSetTrack(trackId: string, laps: number): void { this.send('hostSetTrack', { trackId, laps }); }
   hostStart(): void { this.send('hostStart', {}); }
   again(): void { this.send('again', {}); }
