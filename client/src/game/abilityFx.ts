@@ -344,7 +344,7 @@ export class AbilityFx {
         // stable pseudo-random spin per cell so the splats don't line up
         const rot = ((c.ix * 73856093) ^ (c.iz * 19349663)) % 628 / 100;
         this.q.setFromAxisAngle(UP, rot);
-        this.m4.compose(this.v3.set(p.x, this.gy(p.x, p.z) + 0.05, p.z), this.q, this.s3.set(1, 1, 1));
+        this.m4.compose(this.v3.set(p.x, this.gy(p.x, p.z) + 0.12, p.z), this.q, this.s3.set(1, 1, 1));
         this.paintMesh.setMatrixAt(i, this.m4);
         this.paintMesh.setColorAt(i, this.col.set(c.owner === this.o.selfId ? own : this.o.colorOf?.(c.owner) ?? '#FF9F1C'));
         if (++i >= 4000) break;

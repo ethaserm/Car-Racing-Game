@@ -45,14 +45,15 @@
   text-transform: none; letter-spacing: 0; font-size: 13px; }
 
 /* ---------- Daily screen ---------- */
-.mdaily { justify-content: safe center; gap: clamp(14px, 3vh, 24px); padding-top: max(20px, 4vh); overflow-y: auto; }
+.mdaily { justify-content: safe center; gap: clamp(12px, 2.4vh, 22px); padding-top: max(16px, 3vh); overflow-y: auto; }
 .mdaily .mtracks-head .mh2 { color: #fff; text-shadow: 0 4px 0 rgba(20, 40, 110, .5), 0 8px 18px rgba(20, 40, 110, .3); }
 .mdaily-cal { justify-self: end; display: inline-flex; align-items: center; gap: 8px; padding: 8px 14px; border-radius: 999px; background: var(--cream);
   box-shadow: 0 4px 0 var(--cream-shadow); font-family: 'Fredoka', sans-serif; font-weight: 600; font-size: 16px; }
 .mdaily-body { width: min(1040px, 100%); display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: clamp(14px, 2.4vw, 26px); align-items: start; }
 .mdaily-body .mpanel { width: auto; padding: 16px 18px 18px; }
-.mdaily-card { display: flex; flex-direction: column; gap: 10px; }
-.mdaily-map .mcard-map { aspect-ratio: 220 / 110; }
+.mdaily-card { display: flex; flex-direction: column; gap: 8px; }
+.mdaily-map .mcard-map { aspect-ratio: 220 / 80; }
+@media (max-height: 640px) { .mdaily-map { display: none; } }
 .mchip-twist { background: var(--ghost); color: #fff; box-shadow: 0 3px 0 var(--ghost-shadow); text-transform: none; letter-spacing: 0; font-size: 13px; }
 .mchip-seed { font-family: 'Fredoka', sans-serif; letter-spacing: .02em; }
 .mdaily-sub { font-weight: 800; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; opacity: .55; margin-top: 2px; }

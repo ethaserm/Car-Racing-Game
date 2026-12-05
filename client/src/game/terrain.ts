@@ -128,7 +128,7 @@ export function buildRouteWorld(scene: THREE.Scene, assets: Assets, course: Rout
       else if (s === 'rough') tmp.copy(P.rough).multiplyScalar(0.85 + fr() * 0.3);
       else if (s === 'sand') tmp.lerp(P.sand, 0.5);
       tmp.lerp(n.y < 0.55 ? P.rockDark : P.rock, ss(0.86, 0.66, n.y));
-      if (ch < def.waterY + 0.4) tmp.lerp(P.bed, ss(def.waterY + 0.4, def.waterY - 1.5, ch));
+      if (ch < def.waterY + 0.4 && def.lakes.some((lk) => capsuleDist(lk, cx, cz) < lk.r + 4)) tmp.lerp(P.bed, ss(def.waterY + 0.4, def.waterY - 1.5, ch));
       if (ch < def.waterY - 6) tmp.copy(P.rockDark).multiplyScalar(0.35 + 0.65 * ss(def.waterY - 30, def.waterY - 6, ch)); // chasm depths
       tmp.multiplyScalar(0.95 + fr() * 0.08);
       for (const v of [a, b, c]) { pos[o] = v.x; pos[o + 1] = v.y; pos[o + 2] = v.z; col[o] = tmp.r; col[o + 1] = tmp.g; col[o + 2] = tmp.b; o += 3; }
@@ -192,7 +192,7 @@ export function buildRouteWorld(scene: THREE.Scene, assets: Assets, course: Rout
     for (let k = 0; k <= seg; k++) { const a = -Math.PI / 2 + (Math.PI * k) / seg; const x = len / 2 + Math.cos(a) * r, y = Math.sin(a) * r; if (k === 0) shape.moveTo(x, y); else shape.lineTo(x, y); }
     for (let k = 0; k <= seg; k++) { const a = Math.PI / 2 + (Math.PI * k) / seg; shape.lineTo(-len / 2 + Math.cos(a) * r, Math.sin(a) * r); }
     const geo = own.geo(new THREE.ShapeGeometry(shape, 4));
-    geo.rotateX(Math.PI / 2); // shape y -> world z
+    geo.rotateX(-Math.PI / 2); // shape plane -> ground plane, facing up (the stadium is symmetric, so the mirror is harmless)
     const mesh = new THREE.Mesh(geo, waterMat);
     mesh.rotation.y = -ang;
     mesh.position.set((lk.x0 + lk.x1) / 2, def.waterY, (lk.z0 + lk.z1) / 2);
