@@ -156,7 +156,7 @@ function featureHeight(def: RouteMapDef, x: number, z: number): number {
   let h = def.relief * (fbm(x / 170, z / 170, seed, 4) * 0.8 + valueNoise(x / 31, z / 31, seed + 77) * 0.2);
   for (const hl of def.hills) {
     const t = Math.hypot(x - hl.x, z - hl.z) / hl.radius;
-    if (t < 1) { const k = 1 - t * t; h += hl.height * k * k * (0.9 + 0.2 * valueNoise(x / 23, z / 23, seed + 5)); }
+    if (t < 1) { const k = 1 - t * t; h += hl.height * k * k * (0.95 + 0.1 * valueNoise(x / 40, z / 40, seed + 5)); }
   }
   for (const m of def.mesas) {
     const s = Math.sin(m.heading), c = Math.cos(m.heading);
@@ -172,10 +172,13 @@ function featureHeight(def: RouteMapDef, x: number, z: number): number {
   }
   for (const lk of def.lakes) {
     const d = capsuleDist(lk, x, z) - lk.r;
-    if (d < 3) {
-      // steep banks (so ramp run-ups stay level right up to the water)
-      const floor = def.waterY - 3 - 2 * ss(0, -lk.r, d);
-      h = h + (floor - h) * ss(3, -1.5, d);
+    if (d < 40) {
+      // a level shore just above the water (so ramp run-ups stay flat right up to the bank), then a short bank
+      h = h + (def.waterY + 0.6 - h) * ss(40, 20, d);
+      if (d < 3) {
+        const floor = def.waterY - 3 - 2 * ss(0, -lk.r, d);
+        h = h + (floor - h) * ss(3, -1.5, d);
+      }
     }
   }
   for (const ch of def.chasms) {

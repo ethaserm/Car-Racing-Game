@@ -6,7 +6,7 @@ import type { RouteTerrain } from './terrain';
 /**
  * Golden Pass (hand-tuned, Medium): six gates up a golden valley. Road vs fast line per segment:
  * 1 mesa (climb it, fly off the cliff), 2 chasm with a ramp, 3 big hill, 4 lake jump, 5 boulder field with a
- * packed lane. Road time with the bot ~70 s, shortcut line ~50 s.
+ * packed lane. Road bot ~44 s, straight-line shortcut bot ~28 s.
  */
 export const GOLDEN_PASS: RouteMapDef = authorRoute({
   id: 'route-golden-pass',
@@ -23,6 +23,8 @@ export const GOLDEN_PASS: RouteMapDef = authorRoute({
     { kind: 'rough', side: 1, radius: 46, laneOffset: 6 },
   ],
   gateHalfWidth: 30,
+  // shortcut bot (no drift boosts) ~28.3 s, road bot ~43.8 s
+  medalsMs: [26500, 31000, 38000],
   extra: {
     // scenery hills along the valley sides
     hills: [

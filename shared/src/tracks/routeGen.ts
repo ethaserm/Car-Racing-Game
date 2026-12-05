@@ -82,7 +82,8 @@ export function authorRoute(a: RouteAuthoring): RouteMapDef {
     let detour: number;
     switch (sp.kind) {
       case 'hill':
-        hills.push({ x: r1(mx), z: r1(mz), radius: r1(sp.radius), height: r1(sp.height) });
+        // keep the steepest flank (~1.54 * height / radius) well under MAX_DRIVE_GRADE: hills are driven over, not walls
+        hills.push({ x: r1(mx), z: r1(mz), radius: r1(sp.radius), height: r1(Math.min(sp.height, sp.radius * 0.42)) });
         detour = sp.radius + 30;
         break;
       case 'mesa': {
