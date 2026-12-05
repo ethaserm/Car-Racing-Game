@@ -15,7 +15,11 @@ import { Sparks, SpeedLines, SkidMarks } from './particles';
 import { PerfOverlay } from './perf';
 import { audio } from '../audio';
 import { KeyInput } from './input';
-import { loadTrack } from './track';
+import { loadRoute, loadTrack } from './track';
+import { buildRouteWorld } from './terrain';
+import { createRouteHud } from '../ui/hud';
+import { crossedGate, distToGate, stepRouteCar } from '@racer/shared';
+import type { RouteStepResult, Surface } from '@racer/shared';
 import type { Track } from './track';
 import { AbilityFx, savedTwist } from './abilityFx';
 import { isTwist, type TwistId } from '@racer/shared';
@@ -109,7 +113,10 @@ const storage = {
 let current: { session: GameSession; root: HTMLElement; opts: GameOptions } | null = null;
 
 export async function startGame(root: HTMLElement, opts: GameOptions = { trackId: DEFAULT_TRACK_ID }): Promise<GameSession> {
-  const track = loadTrack(opts.trackId ?? DEFAULT_TRACK_ID);
+  // A-to-B route map (open terrain, gates) or a circuit. Routes expose a circuit-shaped adapter over the road
+  // ribbon as `track`, so lap/ghost/ranking bookkeeping is shared; physics, gates and respawns branch on `route`.
+  const route = loadRoute(opts.trackId);
+  const track = route ? route.track : loadTrack(opts.trackId ?? DEFAULT_TRACK_ID);
   const trackId = track.id;
   const BEST_KEY = `racer.best.${trackId}`;
   const GHOST_KEY = `racer.ghost.${trackId}`;
@@ -157,7 +164,8 @@ export async function startGame(root: HTMLElement, opts: GameOptions = { trackId
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(65, 1, 0.1, 1500);
   scene.add(camera);
-  const world = buildWorld(scene, assets, track, { shadowMapSize: quality === 'low' ? 1024 : 2048 });
+  const routeWorld = route ? buildRouteWorld(scene, assets, route, { shadowMapSize: quality === 'low' ? 1024 : 2048 }) : null;
+  const world = routeWorld ?? buildWorld(scene, assets, track, { shadowMapSize: quality === 'low' ? 1024 : 2048 });
   world.sun.castShadow = quality === 'high';
   let post = createPost(renderer, scene, camera, quality);
 
@@ -184,6 +192,9 @@ export async function startGame(root: HTMLElement, opts: GameOptions = { trackId
   audio.startMusic('race');
 
   const hud = createHud(root);
+  const routeHud = route ? createRouteHud(root, {
+    bounds: route.def.bounds, road: route.terrain.road, gates: route.def.gates, lakes: route.def.lakes, chasms: route.def.chasms, ramps: route.def.ramps,
+  }) : null;
   if (online) {
     // ghost is disabled online: hide its pill
     const pill = root.querySelector<HTMLElement>('.hud-ghost');
@@ -210,21 +221,31 @@ export async function startGame(root: HTMLElement, opts: GameOptions = { trackId
   hud.onGhostToggle(() => setGhostEnabled(!ghostOn));
   syncGhostPill();
 
-  const start = track.at(0);
+  /** Route maps start a few metres behind the start gate, facing through it. */
+  const routeStart = (back: number) => {
+    const g = route!.def.gates[0];
+    return { x: g.x - Math.sin(g.heading) * back, z: g.z - Math.cos(g.heading) * back, h: g.heading, s: 0 };
+  };
+  const start = route ? routeStart(GRID_FIRST_ROW_M) : track.at(0);
   /** Online grid slot -> pose: 2 abreast, rows GRID_ROW_M apart behind the start line, facing along the road. */
   const gridPose = (slot: number) => {
     const row = Math.floor(slot / 2), side = slot % 2 === 0 ? -1 : 1;
-    const p = track.at(LAP_LEN - (GRID_FIRST_ROW_M + row * GRID_ROW_M));
+    const p = route ? routeStart(GRID_FIRST_ROW_M + row * GRID_ROW_M) : track.at(LAP_LEN - (GRID_FIRST_ROW_M + row * GRID_ROW_M));
     const off = side * GRID_HALF_GAP_M; // right-hand normal = (cos h, -sin h)
     return { x: p.x + Math.cos(p.h) * off, z: p.z - Math.sin(p.h) * off, h: p.h };
   };
   let gridSlot = me()?.grid ?? 0;
   const roomTwist = me()?.twist;
   const twist: TwistId = online ? (isTwist(roomTwist) ? roomTwist : savedTwist()) : opts.twist && isTwist(opts.twist) ? opts.twist : savedTwist();
-  const spawn = () => {
+  const spawnFlat = () => {
     if (!online) return createCar(start.x, start.z, start.h, twist);
     const g = gridPose(gridSlot);
     return createCar(g.x, g.z, g.h, twist);
+  };
+  const spawn = () => {
+    const c = spawnFlat();
+    if (route) c.y = route.terrain.groundAt(c.x, c.z); // on the terrain, not at y = 0
+    return c;
   };
   let car = spawn();
   let prev = { ...car };
@@ -255,6 +276,7 @@ export async function startGame(root: HTMLElement, opts: GameOptions = { trackId
   const unsubs: (() => void)[] = [];
   const abil = new AbilityFx({
     scene, twist, selfId: online?.selfId ?? 'me', track, remotes: remoteView,
+    groundY: route ? (x, z) => route.terrain.groundAt(x, z) : undefined,
     colorOf: (id) => online?.conn.state?.players[id]?.color ?? null,
     send: online ? (m) => online.conn.sendAbility(m) : undefined,
     shake: addShake,
@@ -271,6 +293,7 @@ export async function startGame(root: HTMLElement, opts: GameOptions = { trackId
     hud.hideResults();
     skids.reset(true); shake = 0; wasGrounded = true; prevTier = 0; prevBoostLeft = 0;
     abil.reset();
+    fallPending = false; routeStep = null;
     snapCamera = true;
     mode?.onRestart?.();
   };
@@ -321,8 +344,37 @@ export async function startGame(root: HTMLElement, opts: GameOptions = { trackId
     }
   }
 
+  // ---- route maps: surfaces, gate crossings and falls (the terrain itself is handled by stepRouteCar)
+  let routeStep: RouteStepResult | null = null;
+  let surface: Surface = 'road';
+  let fallPending = false;
+  const routeGateIndex = () => (route ? route.gateOfCheckpoint(nextCp % N_CP) : 0);
+  function routeConstrain() {
+    const r = route!;
+    const rs = routeStep;
+    routeStep = null;
+    if (rs) {
+      surface = rs.surface;
+      if (rs.wall > 0.05 && performance.now() - lastWallAt > 250) { lastWallAt = performance.now(); audio.event('wallHit', rs.wall); addShake(0.12 + rs.wall * 0.3); }
+    }
+    lateral = 0; // no walls / centreline on route maps
+    lastS = track.project(car.x, car.z).s;
+    if (!finished && crossedGate(r.def.gates[routeGateIndex()], prev.x, prev.z, car.x, car.z)) {
+      if (online) { online.conn.sendCheckpoint(nextCp % N_CP, timeMs); lastCpSentAt = performance.now(); }
+      split();
+      if (nextCp === 0) completeLap();
+      else nextCp = (nextCp + 1) % N_CP;
+    }
+    if ((rs?.fell || fallPending) && !finished) {
+      // fell into a chasm / water: back to the last gate (online: as soon as the respawn cooldown allows)
+      fallPending = !respawn();
+      if (!fallPending) addShake(0.3);
+    }
+  }
+
   // Walls, grass slowdown and checkpoint progress, applied after each sim step.
   function constrain() {
+    if (route) { routeConstrain(); return; }
     const pr = track.project(car.x, car.z);
     const prevS = lastS;
     lateral = pr.lateral;
@@ -374,9 +426,23 @@ export async function startGame(root: HTMLElement, opts: GameOptions = { trackId
    * server as a legitimate teleport. Returns false while on cooldown.
    */
   function respawn(): boolean {
-    if (!online || finished) return false;
+    if ((!online && !route) || finished) return false;
     const t = performance.now();
-    if (t - lastRespawnAt < RESPAWN_CLIENT_COOLDOWN_MS) return false;
+    if (online && t - lastRespawnAt < RESPAWN_CLIENT_COOLDOWN_MS) return false;
+    if (route) {
+      // route maps: back at the centre of the last gate passed (the start gate before gate 1), on the ground
+      const sp = me();
+      if (online && sp && sp.finishedMs < 0 && t - lastCpSentAt > 1500 && sp.nextCp !== nextCp) nextCp = sp.nextCp;
+      const lastCp = (nextCp - 1 + N_CP) % N_CP;
+      const pose = route.terrain.spawnAt(lastCp === 0 ? 0 : route.gateOfCheckpoint(lastCp));
+      lastRespawnAt = t;
+      respawns++;
+      placeCar(pose.x, pose.y, pose.z, pose.heading);
+      skids.reset(); audio.event('respawn');
+      online?.conn.sendRespawn({ x: car.x, y: car.y, z: car.z, heading: car.heading });
+      return true;
+    }
+    if (!online) return false;
     // If our gate progress drifted from the server's (e.g. a rejected checkpoint), adopt the server's, as long as
     // no checkpoint of ours is still in flight.
     const sp = me();
@@ -396,6 +462,7 @@ export async function startGame(root: HTMLElement, opts: GameOptions = { trackId
 
   /** Arc progress (m) over the whole race from gate bookkeeping + position along the track. */
   function progressOf(lap: number, next: number, s: number): number {
+    if (route) return lap * 1e7 + (next === 0 ? N_CP : next) * 1e5 + s; // gates passed, then road position
     const last = (next - 1 + N_CP) % N_CP;
     const s0 = checkpointS[last];
     const seg = track.forwardDist(s0, checkpointS[next % N_CP]) || LAP_LEN;
@@ -491,6 +558,7 @@ export async function startGame(root: HTMLElement, opts: GameOptions = { trackId
   const carVel = new THREE.Vector3();
   let camHeading = start.h;
   let fov = 65;
+  let camY = 0;
   let last = performance.now();
   let spark = 0;
   let raf = 0;
@@ -508,7 +576,7 @@ export async function startGame(root: HTMLElement, opts: GameOptions = { trackId
 
     if (input.pauseQueued) { input.pauseQueued = false; requestPause(); }
     if (input.restartQueued) { input.restartQueued = false; if (!paused) restart(); }
-    if (input.respawnQueued) { input.respawnQueued = false; if (online && !paused) respawn(); }
+    if (input.respawnQueued) { input.respawnQueued = false; if ((online || route) && !paused) respawn(); }
     const keys = input.read();
     const inp = inputOverride ? { ...inputOverride() } : keys;
     if (finished || paused) { inp.throttle = 0; inp.steer = 0; inp.drift = false; inp.jump = false; inp.ability = false; }
@@ -519,7 +587,8 @@ export async function startGame(root: HTMLElement, opts: GameOptions = { trackId
         prev = { ...car };
         const vyBefore = car.vy;
         abil.preStep(DT);
-        car = stepCar(car, inp, DT, { ability: abil.env });
+        if (route) { routeStep = stepRouteCar(route.terrain, car, inp, DT, { ability: abil.env }); car = routeStep.car; }
+        else car = stepCar(car, inp, DT, { ability: abil.env });
         abil.postStep(prev, car);
         inp.jump = false; inp.ability = false;
         if (wasGrounded && !car.grounded) audio.jump();
@@ -535,7 +604,7 @@ export async function startGame(root: HTMLElement, opts: GameOptions = { trackId
         if (online && !finished) {
           // stuck (throttle held, not moving) or somehow off the track => respawn
           stuckT = inp.throttle !== 0 && car.speedKmh < STUCK_KMH ? stuckT + DT : 0;
-          const off = !Number.isFinite(car.x + car.y + car.z) || Math.abs(lateral) > WALL_HALF + 1 || car.y < -5;
+          const off = !Number.isFinite(car.x + car.y + car.z) || Math.abs(lateral) > WALL_HALF + 1 || car.y < (route ? route.terrain.killY - 2 : -5);
           if (off || stuckT > STUCK_S) respawn();
         }
       }
@@ -584,11 +653,15 @@ export async function startGame(root: HTMLElement, opts: GameOptions = { trackId
     camDh = Math.atan2(Math.sin(camDh), Math.cos(camDh));
     camHeading += camDh * Math.min(1, camDt * 5);
     const back = 7.5 + speedT * 1.5, up = 3.2 + speedT * 0.4;
-    tmp.set(fx - Math.sin(camHeading) * back, fy * 0.5 + up, fz - Math.cos(camHeading) * back);
+    // circuits damp jump height for the camera; on route terrain the camera follows the ground smoothly
+    if (route) camY = snapCamera ? fy : camY + (fy - camY) * Math.min(1, camDt * 5);
+    else camY = fy * 0.5;
+    tmp.set(fx - Math.sin(camHeading) * back, camY + up, fz - Math.cos(camHeading) * back);
     if (snapCamera || frameDt > 0.09 || camPos.lengthSq() === 0) camPos.copy(tmp); else camPos.lerp(tmp, Math.min(1, camDt * 8));
     snapCamera = false;
+    if (route) camPos.y = Math.max(camPos.y, route.terrain.groundAt(camPos.x, camPos.z) + 1.2); // never inside a hill
     camera.position.copy(camPos);
-    camLook.set(fx + Math.sin(camHeading) * 8, fy * 0.5 + 1.2, fz + Math.cos(camHeading) * 8);
+    camLook.set(fx + Math.sin(camHeading) * 8, camY + 1.2, fz + Math.cos(camHeading) * 8);
     camera.lookAt(camLook);
     const targetFov = 62 + speedT * 16 + boost * 10;
     fov += (targetFov - fov) * Math.min(1, simDt * 6);
@@ -623,7 +696,7 @@ export async function startGame(root: HTMLElement, opts: GameOptions = { trackId
         }
       }
       // skid marks behind the rear wheels while drifting on the road surface
-      const marking = car.drifting && car.grounded && car.y < 0.15 && Math.abs(lateral) < ROAD_HALF + 1.5;
+      const marking = car.drifting && car.grounded && (route ? surface === 'road' || surface === 'fast' : car.y < 0.15 && Math.abs(lateral) < ROAD_HALF + 1.5);
       carMesh.rearWheelLocal.forEach((l, i) => { tmp.copy(l).applyMatrix4(carMesh.group.matrixWorld); skids.add(i, tmp, marking); });
       sparks.update(frameDt);
       lines.update(frameDt, Math.max(boost, THREE.MathUtils.smoothstep(speedT, 0.65, 1) * 0.45));
@@ -642,22 +715,37 @@ export async function startGame(root: HTMLElement, opts: GameOptions = { trackId
       speedKmh: car.speedKmh, driftTier: car.driftTier, driftTime: car.driftTime, boostLeft: car.boostLeft,
       timeMs: elapsedMs, ghostDeltaMs: ghost && ghostOn ? deltaMs : null, lap: Math.min(lapsDone + 1, LAPS), laps: LAPS,
       position: rank.position, players: rank.players, bestMs,
-      distanceToNextM: finished ? null : track.forwardDist(lastS, checkpointS[nextCp % N_CP]), seed: online ? online.conn.code : track.name,
+      distanceToNextM: finished || route ? null : track.forwardDist(lastS, checkpointS[nextCp % N_CP]), seed: online ? online.conn.code : route ? String(route.def.seed) : track.name,
     });
 
     hud.setAbility(abil.hud(car));
+    if (route && routeHud) {
+      const G = route.def.gates.length;
+      const gi = routeGateIndex();
+      const g = route.def.gates[gi];
+      const rel = Math.atan2(g.x - fx, g.z - fz) - camHeading;
+      const others: { x: number; z: number; color: string }[] = [];
+      if (online && roomState) for (const p of Object.values(roomState.players)) if (p.id !== online.selfId && !p.spectator) others.push({ x: p.x, z: p.z, color: p.color });
+      routeHud.update({
+        arrowAngle: finished ? null : Math.atan2(Math.sin(rel), Math.cos(rel)),
+        metres: finished ? null : distToGate(g, car.x, car.z),
+        label: finished ? '' : gi === G - 1 ? 'Finish' : `Gate ${gi}/${G - 2}`,
+        car: { x, z, heading }, next: finished ? G : gi, others,
+      });
+      routeWorld?.setActiveGate(finished ? -1 : gi);
+    }
 
     // audio: engine loops while racing, quiet when paused / finished
     if (!paused && !finished) {
       audioQuiet = false;
-      audio.setEngine(car.speedKmh, car.boostLeft > 0, { throttle: Math.abs(inp.throttle), grounded: car.grounded, surface: Math.abs(lateral) > ROAD_HALF ? 'grass' : 'road' });
+      audio.setEngine(car.speedKmh, car.boostLeft > 0, { throttle: Math.abs(inp.throttle), grounded: car.grounded, surface: (route ? surface !== 'road' : Math.abs(lateral) > ROAD_HALF) ? 'grass' : 'road' });
       audio.drift(car.driftTier, car.drifting && car.grounded);
     } else if (!audioQuiet) { audioQuiet = true; audio.silence(); }
 
     if (mode) {
       const mf: ModeFrame = {
         car, input: inp, timeMs: elapsedMs, paused, finished, lap: Math.min(lapsDone + 1, LAPS), laps: LAPS, nextCheckpoint: nextCp % N_CP,
-        checkpoints: N_CP, offPath: Math.abs(lateral) > ROAD_HALF, distanceToNextM: finished ? null : track.forwardDist(lastS, checkpointS[nextCp % N_CP]),
+        checkpoints: N_CP, offPath: route ? surface !== 'road' : Math.abs(lateral) > ROAD_HALF, distanceToNextM: finished ? null : route ? distToGate(route.def.gates[routeGateIndex()], car.x, car.z) : track.forwardDist(lastS, checkpointS[nextCp % N_CP]),
       };
       mode.update(mf);
     }
@@ -723,6 +811,7 @@ export async function startGame(root: HTMLElement, opts: GameOptions = { trackId
       audio.stopMusic();
       mode?.dispose();
       hud.destroy();
+      routeHud?.destroy();
       ghostCar.dispose();
       abil.dispose();
       world.dispose();
@@ -765,7 +854,7 @@ export async function startGame(root: HTMLElement, opts: GameOptions = { trackId
     return startGame(c.root, { ...c.opts, trackId: id });
   };
 
-  mode?.attach({ trackId, kind: 'circuit', overlayRoot: root, restart, exit: () => opts.onExit?.() });
+  mode?.attach({ trackId, kind: route ? 'route' : 'circuit', overlayRoot: root, restart, exit: () => opts.onExit?.() });
   raf = requestAnimationFrame(frame);
   return session;
 }

@@ -352,15 +352,6 @@ export function buildRouteWorld(scene: THREE.Scene, assets: Assets, course: Rout
       push((['rock_a', 'rock_b'] as const)[k % 2], mat4(x, t.terrainAt(x, z) - 0.3, z, rand() * 6.28, 0.5 + rand() * 0.7));
     }
   }
-  // big cliffs ring the border
-  const per = 2 * ((b.maxX - b.minX) + (b.maxZ - b.minZ));
-  for (let d = 0; d < per; d += 55) {
-    let x: number, z: number;
-    const w = b.maxX - b.minX, h = b.maxZ - b.minZ;
-    if (d < w) { x = b.minX + d; z = b.minZ - 14; } else if (d < w + h) { x = b.maxX + 14; z = b.minZ + d - w; }
-    else if (d < 2 * w + h) { x = b.maxX - (d - w - h); z = b.maxZ + 14; } else { x = b.minX - 14; z = b.maxZ - (d - 2 * w - h); }
-    push('cliff_a', mat4(x, t.terrainAt(x, z) - 4, z, rand() * 6.28, 2.2 + rand() * 1.6));
-  }
   const inst = (tpl: PropTemplate, mats: THREE.Matrix4[], cast: boolean) => {
     // tile into ~250 m buckets so frustum culling works
     const buckets = new Map<string, THREE.Matrix4[]>();
@@ -377,7 +368,7 @@ export function buildRouteWorld(scene: THREE.Scene, assets: Assets, course: Rout
       root.add(im);
     }
   };
-  for (const [name, mats] of lists) inst(assets.prop(name), mats, name !== 'cliff_a');
+  for (const [name, mats] of lists) inst(assets.prop(name), mats, true);
 
   // clouds
   const clouds = new THREE.Group(); clouds.name = 'clouds';

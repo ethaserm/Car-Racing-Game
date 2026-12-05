@@ -47,7 +47,9 @@ export interface AbilityFxOpts {
   twist: TwistId;
   selfId: string;
   /** Track sampler for static grapple anchors (null = none). */
-  track: { at(s: number): { x: number; z: number; h: number }; lengthM: number; wallHalf: number } | null;
+  track: { at(s: number): { x: number; z: number; h: number }; lengthM: number; wallHalf: number; roadHalf?: number } | null;
+  /** Ground height for drawing decals / posts (route maps have terrain; circuits are flat at 0). */
+  groundY?: (x: number, z: number) => number;
   remotes?: RemoteSource | null;
   colorOf?: (id: string) => string | null;
   /** Online: announce local activations. */
@@ -178,11 +180,14 @@ export class AbilityFx {
   private s3 = new THREE.Vector3();
   private col = new THREE.Color();
   private ownColor: string;
+  private gy: (x: number, z: number) => number;
 
   constructor(private o: AbilityFxOpts) {
     this.twist = o.twist;
     this.ownColor = getAbility(o.twist).info.color;
-    this.anchors = o.twist === 'grapple' && o.track ? anchorsAlong((s) => o.track!.at(s), o.track.lengthM, o.track.wallHalf) : [];
+    const side = o.track ? Math.min(o.track.wallHalf, (o.track.roadHalf ?? o.track.wallHalf) + 2) : 0;
+    this.anchors = o.twist === 'grapple' && o.track ? anchorsAlong((s) => o.track!.at(s), o.track.lengthM, side) : [];
+    this.gy = o.groundY ?? (() => 0);
     this.env = this.field.envFor(o.selfId, () => this.targets());
     o.scene.add(this.group);
     this.group.add(this.puffs.points);
@@ -215,9 +220,10 @@ export class AbilityFx {
       this.anchorHeads = new THREE.InstancedMesh(new THREE.TorusGeometry(0.7, 0.16, 8, 20),
         new THREE.MeshBasicMaterial({ color: 0x7fd3ff }), n);
       this.anchors.forEach((a, i) => {
-        this.m4.makeTranslation(a.x, 0, a.z);
+        const g = this.gy(a.x, a.z);
+        this.m4.makeTranslation(a.x, g, a.z);
         this.anchorMesh!.setMatrixAt(i, this.m4);
-        this.m4.makeTranslation(a.x, 6.4, a.z);
+        this.m4.makeTranslation(a.x, g + 6.4, a.z);
         this.anchorHeads!.setMatrixAt(i, this.m4);
       });
       this.group.add(this.anchorMesh, this.anchorHeads);
@@ -254,7 +260,7 @@ export class AbilityFx {
     const ab = { ...createAbilityState(), t: getAbility(m.twist).info.activeTime, lx: m.x, lz: m.z, uses: 1 };
     this.remoteEmit.set(m.id, { id: m.id, twist: m.twist, ab, tx: m.tx, tz: m.tz, rope: Infinity });
     const c = this.o.colorOf?.(m.id) ?? getAbility(m.twist).info.color;
-    this.puffs.burst(m.x, 0.3, m.z, c, 18, 6);
+    this.puffs.burst(m.x, this.gy(m.x, m.z) + 0.3, m.z, c, 18, 6);
     if (m.twist === 'ghost-trail') {
       // first drop where it was fired (the shared step drops the following ones as the car moves)
       const sh = Math.sin(m.heading), ch = Math.cos(m.heading);
@@ -338,7 +344,7 @@ export class AbilityFx {
         // stable pseudo-random spin per cell so the splats don't line up
         const rot = ((c.ix * 73856093) ^ (c.iz * 19349663)) % 628 / 100;
         this.q.setFromAxisAngle(UP, rot);
-        this.m4.compose(this.v3.set(p.x, c.y + 0.05, p.z), this.q, this.s3.set(1, 1, 1));
+        this.m4.compose(this.v3.set(p.x, this.gy(p.x, p.z) + 0.05, p.z), this.q, this.s3.set(1, 1, 1));
         this.paintMesh.setMatrixAt(i, this.m4);
         this.paintMesh.setColorAt(i, this.col.set(c.owner === this.o.selfId ? own : this.o.colorOf?.(c.owner) ?? '#FF9F1C'));
         if (++i >= 4000) break;
@@ -357,7 +363,7 @@ export class AbilityFx {
       const k = Math.min(1, age * 6) * Math.min(1, left / 1.2);
       const s = (0.7 + 0.3 * Math.sin(this.time * 6 + i * 0.7)) * k;
       this.q.identity();
-      this.m4.compose(this.v3.set(d.x, d.y + 0.7 + Math.sin(this.time * 3 + i) * 0.25, d.z), this.q, this.s3.set(s, s * 1.3, s));
+      this.m4.compose(this.v3.set(d.x, this.gy(d.x, d.z) + 0.7 + Math.sin(this.time * 3 + i) * 0.25, d.z), this.q, this.s3.set(s, s * 1.3, s));
       this.trailMesh.setMatrixAt(n, this.m4);
       const base = d.owner === this.o.selfId ? own : this.o.colorOf?.(d.owner) ?? '#7B4DFF';
       this.col.set(base).lerp(WHITE, 0.1 + 0.3 * (1 - k));
@@ -400,7 +406,7 @@ export class AbilityFx {
     this.rope.visible = this.twist === 'grapple' && ab.t > 0 && !!ab.tid;
     if (this.rope.visible) {
       const pa = this.rope.geometry.attributes.position as THREE.BufferAttribute;
-      const ty = ab.tid.startsWith('a:') ? 6.4 : 0.9;
+      const ty = this.gy(ab.tx, ab.tz) + (ab.tid.startsWith('a:') ? 6.4 : 0.9);
       pa.setXYZ(0, rx, ry + 1.1, rz); pa.setXYZ(1, ab.tx, ty, ab.tz); pa.needsUpdate = true;
     }
     this.locked = this.twist === 'grapple' && ab.t <= 0 && ab.cd <= 0 ? pickGrappleTarget(car, this.targets()) : null;
@@ -408,7 +414,7 @@ export class AbilityFx {
     if (this.reticle.visible) {
       const tx = this.locked ? this.locked.x : ab.tx, tz = this.locked ? this.locked.z : ab.tz;
       const tid = this.locked ? this.locked.id : ab.tid;
-      this.reticle.position.set(tx, tid.startsWith('a:') ? 6.4 : 1.2, tz);
+      this.reticle.position.set(tx, this.gy(tx, tz) + (tid.startsWith('a:') ? 6.4 : 1.2), tz);
       this.reticle.rotation.set(0, car.heading + this.time * 2, 0);
       const pulse = 1 + 0.15 * Math.sin(this.time * 10);
       this.reticle.scale.setScalar(this.rope.visible ? 0.8 : pulse);
@@ -432,7 +438,7 @@ export class AbilityFx {
         this.remoteRopes.set(id, line);
       }
       const pa = line.geometry.attributes.position as THREE.BufferAttribute;
-      pa.setXYZ(0, p.x, p.y + 1.1, p.z); pa.setXYZ(1, e.tx, 3, e.tz); pa.needsUpdate = true;
+      pa.setXYZ(0, p.x, p.y + 1.1, p.z); pa.setXYZ(1, e.tx, this.gy(e.tx, e.tz) + 3, e.tz); pa.needsUpdate = true;
     }
   }
 

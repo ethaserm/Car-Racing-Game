@@ -7,7 +7,8 @@ Same pipeline, conventions and helpers as car.py (the default jeep, client/publi
   * Root node 'car' (body mesh, origin at ground centre) with child nodes wheel_FL / wheel_FR /
     wheel_RL / wheel_RR whose origins sit on the hubs (the game turns them into steer + spin pivots).
   * The material named 'Body' is the paint the game tints per player; everything else keeps its colour.
-  * Flat shaded, no textures, no UVs: small files, Lambert-friendly.
+  * Flat shaded, no textures, no UVs, and no vertex normals (the game renders every car with
+    flatShading, which derives face normals in the shader): ~55-65 KB per car.
 
 Cars:
   hatch   Rally Hatch   short tall hot hatch: light pod, roof spoiler, wide arches, mud flaps
