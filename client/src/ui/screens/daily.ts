@@ -98,7 +98,14 @@ export function createDaily(a: {
     status.dataset.kind = 'busy';
     loadBoard(cur.key, ctl.signal).then((entries) => {
       if (ctl.signal.aborted) return;
-      rows.replaceChildren(...entries.slice(0, 8).map((e, i) => rowEl(i + 1, e.name, e.totalMs)));
+      // Your local best sits in the list at its rank (solo dailies stay on this device until the server accepts them).
+      const list: Array<{ name: string; ms: number; you: boolean }> = entries.map((e) => ({ name: e.name, ms: e.totalMs, you: false }));
+      if (localBest !== null && !entries.some((e) => Math.abs(e.totalMs - localBest) < 1)) list.push({ name: 'You (this device)', ms: localBest, you: true });
+      list.sort((x, y) => x.ms - y.ms);
+      const youAt = list.findIndex((x) => x.you);
+      const shown = list.slice(0, 8);
+      if (youAt >= 8) shown[7] = list[youAt];
+      rows.replaceChildren(...shown.map((e) => rowEl(list.indexOf(e) + 1, e.name, e.ms, e.you)));
       status.dataset.kind = 'ok';
       status.textContent = entries.length ? '' : 'No times yet today. Set the first one!';
     }, () => {
